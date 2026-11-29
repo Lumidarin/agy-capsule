@@ -143,6 +143,7 @@ async function makeEmptyContextResult(health = null) {
     turn0Tokens: 0,
     totalOutputTokens: 0,
     totalThinkingTokens: 0,
+    contextHistory: { compactions: 0, confirmedCompactions: 0, inferredCompactions: 0, pendingCheckpoints: 0, peakTokens: 0, points: [], cycles: [] },
     ...await fetchQuota(),
   };
 }

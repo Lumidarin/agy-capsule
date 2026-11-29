@@ -140,7 +140,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       density: 'Panel spacing', compact: 'Compact', standard: 'Standard', spacious: 'Spacious',
       quotaIndicator: 'Quota indicator', cacheIndicator: 'Cache indicator', cacheIndicatorIcon: 'Icon', ring: 'Ring', bar: 'Bar',
       labelCase: 'Label casing', lowercase: 'Lowercase', titlecase: 'Title case',
-      contextLayout: 'Context breakdown', turnLayout: 'Turn metrics style', layoutColumns: 'Columns', layoutRows: 'Rows', contextMarker: 'Context marker', turnMarker: 'Turn marker', showContextBreakdown: 'Context breakdown', markerSquare: 'Square', markerDot: 'Dot',
+      contextLayout: 'Context breakdown', turnLayout: 'Turn metrics style', layoutColumns: 'Columns', layoutRows: 'Rows', contextMarker: 'Context marker', turnMarker: 'Turn marker', showContextBreakdown: 'Context breakdown', showContextHistory: 'Context history', contextHistory: 'Context history', compactionsCount: 'Compacted {n}×', compactionsPendingCount: 'Compacted {n}+×', compactionPending: 'Compacted · pending', inferredDropsCount: 'Drop {n}×', compactionsMixed: 'Compacted {c}× · {i} drop', pendingSuffix: 'pending', compactionsZero: 'No compaction', contextPeak: 'Peak {n}', latestCompaction: 'Last: {from} → {to}', latestDrop: 'Last drop: {from} → {to}', contextHistoryStep: '#{n} · {tokens}', contextHistoryCompacted: 'compacted', contextHistoryInferred: 'drop', markerSquare: 'Square', markerDot: 'Dot',
       columnLabel: 'Names in columns', columnValue: 'Values in columns', columnPercent: 'Percentages in columns', fieldName: 'Name', fieldValue: 'Value', fieldPercent: '%', fieldDragTip: 'Drag to reorder; the switch hides or shows this line.',
       resetFormat: 'Reset countdown', compactTime: 'Compact', localizedTime: 'Localized', localizedTimeSample: '4 hr 55 min',
       resetDay: '{n} d', resetHour: '{n} hr', resetMinute: '{n} min', resetMinuteOnly: '{n} min', resetJoin: ' ',
@@ -282,7 +282,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       density: '面板间距', compact: '紧凑', standard: '标准', spacious: '舒展',
       quotaIndicator: '额度图形', cacheIndicator: '缓存图形', cacheIndicatorIcon: '图标', ring: '圆环', bar: '进度条',
       labelCase: '面板大小写', lowercase: '全小写', titlecase: '首字母大写',
-      contextLayout: '上下文明细', turnLayout: '本轮统计样式', layoutColumns: '竖线', layoutRows: '横条', contextMarker: '上下文标记', turnMarker: '本轮标记', showContextBreakdown: '上下文明细', markerSquare: '方块', markerDot: '圆点',
+      contextLayout: '上下文明细', turnLayout: '本轮统计样式', layoutColumns: '竖线', layoutRows: '横条', contextMarker: '上下文标记', turnMarker: '本轮标记', showContextBreakdown: '上下文明细', showContextHistory: '上下文历史', contextHistory: '上下文历史', compactionsCount: '已压缩 {n} 次', compactionsPendingCount: '已压缩 {n}+ 次', compactionPending: '已压缩 · 待实测', inferredDropsCount: '疑似压缩 {n} 次', compactionsMixed: '已压缩 {c} 次 · 疑似 {i} 次', pendingSuffix: '待实测', compactionsZero: '未压缩', contextPeak: '峰值 {n}', latestCompaction: '最近：{from} → {to}', latestDrop: '最近骤降：{from} → {to}', contextHistoryStep: '第 {n} 次 · {tokens}', contextHistoryCompacted: '已压缩', contextHistoryInferred: '疑似压缩', markerSquare: '方块', markerDot: '圆点',
       columnLabel: '竖线显示名称', columnValue: '竖线显示数值', columnPercent: '竖线显示百分比', fieldName: '名称', fieldValue: '数值', fieldPercent: '百分比', fieldDragTip: '拖动调整顺序，开关控制这一行显示或隐藏。',
       resetFormat: '重置倒计时', compactTime: '简写', localizedTime: '本地化', localizedTimeSample: '4小时55分',
       resetDay: '{n}天', resetHour: '{n}小时', resetMinute: '{n}分', resetMinuteOnly: '{n}分钟', resetJoin: '',
@@ -424,7 +424,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       density: '面板間距', compact: '緊湊', standard: '標準', spacious: '舒展',
       quotaIndicator: '額度圖形', cacheIndicator: '快取圖形', cacheIndicatorIcon: '圖示', ring: '圓環', bar: '進度條',
       labelCase: '面板大小寫', lowercase: '全小寫', titlecase: '首字母大寫',
-      contextLayout: '上下文明細', turnLayout: '本輪統計樣式', layoutColumns: '豎線', layoutRows: '橫條', contextMarker: '上下文標記', turnMarker: '本輪標記', showContextBreakdown: '上下文明細', markerSquare: '方塊', markerDot: '圓點',
+      contextLayout: '上下文明細', turnLayout: '本輪統計樣式', layoutColumns: '豎線', layoutRows: '橫條', contextMarker: '上下文標記', turnMarker: '本輪標記', showContextBreakdown: '上下文明細', showContextHistory: '上下文歷史', contextHistory: '上下文歷史', compactionsCount: '已壓縮 {n} 次', compactionsPendingCount: '已壓縮 {n}+ 次', compactionPending: '已壓縮 · 待實測', inferredDropsCount: '疑似壓縮 {n} 次', compactionsMixed: '已壓縮 {c} 次 · 疑似 {i} 次', pendingSuffix: '待實測', compactionsZero: '未壓縮', contextPeak: '峰值 {n}', latestCompaction: '最近：{from} → {to}', latestDrop: '最近驟降：{from} → {to}', contextHistoryStep: '第 {n} 次 · {tokens}', contextHistoryCompacted: '已壓縮', contextHistoryInferred: '疑似壓縮', markerSquare: '方塊', markerDot: '圓點',
       columnLabel: '豎線顯示名稱', columnValue: '豎線顯示數值', columnPercent: '豎線顯示百分比', fieldName: '名稱', fieldValue: '數值', fieldPercent: '百分比', fieldDragTip: '拖動調整順序，開關控制這一行顯示或隱藏。',
       resetFormat: '重設倒數', compactTime: '簡寫', localizedTime: '在地化', localizedTimeSample: '4小時55分',
       resetDay: '{n}天', resetHour: '{n}小時', resetMinute: '{n}分', resetMinuteOnly: '{n}分鐘', resetJoin: '',
@@ -786,8 +786,74 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     for (const block of root.querySelectorAll('[data-generation-block]')) block.hidden = prefs.showRequestMetrics === false || !generation || generation.requestIndex == null;
     return view;
   }
+  function contextHistoryView(history = {}, t = dictionaries.en, opts = {}) {
+    const points = Array.isArray(history?.points) ? history.points : [];
+    const compactions = Math.max(0, Number(history?.compactions || 0));
+    const hasBreakdown = typeof history?.confirmedCompactions === 'number' || typeof history?.inferredCompactions === 'number';
+    const confirmedCompactions = hasBreakdown ? Math.max(0, Number(history?.confirmedCompactions || 0)) : compactions;
+    const inferredCompactions = hasBreakdown ? Math.max(0, Number(history?.inferredCompactions || 0)) : 0;
+    const totalCompactions = Math.max(compactions, confirmedCompactions + inferredCompactions);
+    const pendingCheckpoints = Math.max(0, Number(history?.pendingCheckpoints || 0));
+    const peakTokens = Math.max(0, Number(history?.peakTokens || 0));
+    const cycles = Array.isArray(history?.cycles) ? history.cycles : [];
+    const estimatePending = Boolean(opts?.pendingCompaction);
+    const hasPending = estimatePending || pendingCheckpoints > 0;
+    const visible = points.length >= 2 || totalCompactions > 0 || hasPending;
+
+    const baseBadge = confirmedCompactions > 0 && inferredCompactions > 0
+      ? t.compactionsMixed.replace('{c}', String(confirmedCompactions)).replace('{i}', String(inferredCompactions))
+      : confirmedCompactions > 0
+        ? t.compactionsCount.replace('{n}', String(confirmedCompactions))
+        : inferredCompactions > 0
+          ? t.inferredDropsCount.replace('{n}', String(inferredCompactions))
+          : t.compactionsZero;
+
+    let badgeText = baseBadge;
+    if (hasPending) {
+      if (totalCompactions === 0) {
+        badgeText = t.compactionPending;
+      } else if (pendingCheckpoints > 0 && !estimatePending) {
+        badgeText = `${baseBadge} · ${t.pendingSuffix}`;
+      } else if (confirmedCompactions > 0 && inferredCompactions === 0 && pendingCheckpoints === 0) {
+        badgeText = t.compactionsPendingCount.replace('{n}', String(confirmedCompactions));
+      } else {
+        badgeText = `${baseBadge} · ${t.pendingSuffix}`;
+      }
+    }
+
+    const peakText = peakTokens > 0 ? t.contextPeak.replace('{n}', formatTokens(peakTokens)) : '';
+    const lastCycle = cycles.length > 0 ? cycles[cycles.length - 1] : null;
+    const cycleTemplate = lastCycle?.source === 'inferred' ? t.latestDrop : t.latestCompaction;
+    const cycleSummary = lastCycle
+      ? cycleTemplate.replace('{from}', formatTokens(lastCycle.from)).replace('{to}', formatTokens(lastCycle.to))
+      : '';
+    const cycleOffset = Math.max(0, totalCompactions - pendingCheckpoints - cycles.length);
+    const cycleTitle = cycles
+      .map((c, idx) => {
+        const tag = c.source === 'inferred' ? ` (${t.contextHistoryInferred})` : '';
+        const seqLabel = Number.isInteger(c.seq)
+          ? (Number.isInteger(c.seqEnd) && c.seqEnd > c.seq ? `#${c.seq}-${c.seqEnd}` : `#${c.seq}`)
+          : `#${cycleOffset + idx + 1}`;
+        return `${seqLabel} ${formatTokens(c.from)} → ${formatTokens(c.to)}${tag}`;
+      })
+      .join(' · ');
+    return {
+      visible,
+      compactions: totalCompactions,
+      confirmedCompactions,
+      inferredCompactions,
+      hasCompactions: totalCompactions > 0 || hasPending,
+      pendingCompaction: hasPending,
+      peakTokens,
+      points,
+      badgeText,
+      peakText,
+      cycleSummary,
+      cycleTitle,
+    };
+  }
   function appearance(prefs = {}) {
-    return { panelLayout: prefs.panelLayout || 'natural', density: prefs.density || 'compact', quotaIndicator: prefs.quotaIndicator || 'ring', cacheIndicator: ['ring', 'bar'].includes(prefs.cacheIndicator) ? prefs.cacheIndicator : 'icon', labelCase: prefs.labelCase || 'lowercase', resetFormat: prefs.resetFormat === 'localized' ? 'localized' : 'compact', contextLayout: prefs.contextLayout === 'rows' ? 'rows' : 'columns', turnLayout: prefs.turnLayout === 'rows' ? 'rows' : 'columns', contextMarker: prefs.contextMarker === 'dot' ? 'dot' : 'square', turnMarker: prefs.turnMarker === 'dot' ? 'dot' : 'square', showContextBreakdown: String(prefs.showContextBreakdown !== false), columnLabel: String(prefs.columnLabel !== false), columnValue: String(prefs.columnValue !== false), columnPercent: String(prefs.columnPercent === true) };
+    return { panelLayout: prefs.panelLayout || 'natural', density: prefs.density || 'compact', quotaIndicator: prefs.quotaIndicator || 'ring', cacheIndicator: ['ring', 'bar'].includes(prefs.cacheIndicator) ? prefs.cacheIndicator : 'icon', labelCase: prefs.labelCase || 'lowercase', resetFormat: prefs.resetFormat === 'localized' ? 'localized' : 'compact', contextLayout: prefs.contextLayout === 'rows' ? 'rows' : 'columns', turnLayout: prefs.turnLayout === 'rows' ? 'rows' : 'columns', contextMarker: prefs.contextMarker === 'dot' ? 'dot' : 'square', turnMarker: prefs.turnMarker === 'dot' ? 'dot' : 'square', showContextBreakdown: String(prefs.showContextBreakdown !== false), showContextHistory: String(prefs.showContextHistory !== false), columnLabel: String(prefs.columnLabel !== false), columnValue: String(prefs.columnValue !== false), columnPercent: String(prefs.columnPercent === true) };
   }
   function formatReset(isoStr, prefs = {}, now = Date.now()) {
     if (!isoStr) return '';
@@ -840,7 +906,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 103, dictionaries, locale, systemLocale, apply, appearance, formatReset, escapeHtml, formatTokens, cacheThresholds, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, ...turnMethods };
+  return { version: 104, dictionaries, locale, systemLocale, apply, appearance, formatReset, escapeHtml, formatTokens, cacheThresholds, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextHistoryView, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, ...turnMethods };
 }
 
-export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 103) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;
+export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 104) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

@@ -1,4 +1,4 @@
-import { summarizeGeneration, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
+import { summarizeContextHistory, summarizeGeneration, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
 import { summarizeTurnMetrics } from './turn_metrics.mjs';
 import { classifyRequestError } from './errors.mjs';
 
@@ -161,13 +161,14 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     completedAtMs: timedStep.finishedGeneratingAtMs || timedStep.completedAtMs || 0,
   } : null;
 
-  const requestOnly = () => ({
+  const requestOnly = (contextHistory = summarizeContextHistory()) => ({
     requestTimingAvailable,
     generation: requestTimingAvailable ? requestGeneration : summarizeGeneration(),
     turnSpeed: timedSpeed,
     turnQueue: null,
     turnMetrics: null,
     requestError: classifyRequestError(raw.lastStepError),
+    contextHistory,
   });
   // A verified tail can expose the latest request, but not the full turn or context breakdown.
   if (raw.totalStepsLength > steps.length) return requestOnly();
@@ -278,7 +279,9 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     latestRequestError = classifyRequestError(raw.lastStepError);
   }
   // Recognized cloud conversations still suppress an empty speed chip while the host is working.
-  if (!parsedRequests.length && latestRequestError.kind === 'none') return requestOnly();
+  if (!parsedRequests.length && latestRequestError.kind === 'none') {
+    return requestOnly(summarizeContextHistory(turns, cpIndices));
+  }
 
   let epochStart = 0;
   if (turns.length > 0) {
@@ -345,6 +348,7 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     turn0Tokens,
     totalOutputTokens,
     totalThinkingTokens,
+    contextHistory: summarizeContextHistory(turns, cpIndices),
   };
 }
 

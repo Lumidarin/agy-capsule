@@ -5,7 +5,7 @@ import { EFFORT_BAR_CSS, EFFORT_TRACK_MARKUP } from './effort_bar.mjs';
 import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 
-export const PANEL_VERSION = 171;
+export const PANEL_VERSION = 172;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -52,6 +52,7 @@ const PV_CARD_PREVIEW = {
   </div>`,
   showUsageActivity: `<div class="pv-usage-heat">${[0, 1, 0, 2, 3, 1, 0, 4, 2, 1, 3, 0, 1, 2, 4, 3, 1, 2].map(level => `<i class="usage-cell" data-level="${level}"></i>`).join('')}</div>`,
   showModelUsage: `<div class="pv-usage-bars">${[[5, 3], [8, 2], [4, 6], [9, 5], [6, 2], [10, 7], [7, 4], [3, 2]].map(([lower, upper]) => `<span><i style="height:${upper}px;background:#e86a24"></i><i style="height:${lower}px;background:#388bfd"></i></span>`).join('')}</div>`,
+  showContextHistory: `<div class="pv-ctx-history"><svg width="92" height="18" viewBox="0 0 92 18" fill="none"><path d="M2 15 L18 11 L34 4 L40 14 L58 8 L74 3 L80 12 L90 9 L90 17 L2 17 Z" fill="rgba(56,139,253,0.16)"/><polyline points="2,15 18,11 34,4 40,14 58,8 74,3 80,12 90,9" stroke="#388bfd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="40" cy="14" r="2.2" fill="#d4940a"/><circle cx="80" cy="12" r="2.2" fill="#d4940a"/></svg></div>`,
 };
 
 const renderCheckCard = ({ id, helpId = id, key, tip = '', checked = false, preview = PV_CARD_PREVIEW[key] || '' }) => `
@@ -834,7 +835,24 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .pv-usage-bars > span { display: flex; flex-direction: column; width: 6px; border-radius: 1.5px 1.5px 0 0; overflow: hidden; }
     .pv-usage-bars i { display: block; }
     [data-setting-card="showUsageActivity"][data-checked="false"] .pv-usage-heat,
-    [data-setting-card="showModelUsage"][data-checked="false"] .pv-usage-bars { opacity: .4; }
+    [data-setting-card="showModelUsage"][data-checked="false"] .pv-usage-bars,
+    [data-setting-card="showContextHistory"][data-checked="false"] .pv-ctx-history { opacity: .4; }
+    .pv-ctx-history { display: flex; align-items: center; transition: opacity .18s ease; }
+    @media (prefers-reduced-motion: reduce) { .pv-ctx-history { transition: none; } }
+    .ctx-hist-box { margin-top: var(--agy-section-gap, 6px); padding-top: var(--agy-section-gap, 6px); border-top: 1px solid var(--border, rgba(142, 142, 147, 0.24)); }
+    .ctx-hist-box[hidden], body[data-show-context-history="false"] .ctx-hist-box { display: none; }
+    .ctx-hist-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 12.5px; line-height: 1.3; }
+    .ctx-hist-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .ctx-hist-title { font-weight: 500; color: var(--foreground, #ebebeb); color: color-mix(in srgb, var(--foreground, #ebebeb) 88%, transparent); white-space: nowrap; }
+    .ctx-hist-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted-foreground, #8e8e93); background: color-mix(in srgb, var(--foreground, #ebebeb) 7%, transparent); white-space: nowrap; }
+    .ctx-hist-badge[data-compacted="true"] { color: #d4940a; background: color-mix(in srgb, #d4940a 16%, transparent); font-weight: 500; }
+    .ctx-hist-meta { font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--muted-foreground, #8e8e93); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ctx-hist-chart { width: 100%; height: 42px; display: block; cursor: crosshair; overflow: visible; border-radius: 3px; }
+    .ctx-hist-chart[hidden] { display: none; }
+    .ctx-hist-chart:focus-visible { outline: 2px solid #388bfd; outline-offset: 2px; }
+    .ctx-hist-cycle { margin-top: 2px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted-foreground, #8e8e93); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ctx-hist-cycle:empty { display: none; }
+    body[data-label-case="titlecase"] .ctx-hist-title { text-transform: capitalize; }
     ${EFFORT_BAR_CSS}
     .pv-effort-bar { flex: 1 1 76px; min-width: 68px; max-width: 132px; display: flex; align-items: center; }
     .pv-effort-bar .ces-inline { width: 100%; padding-top: 0; }
@@ -1018,6 +1036,18 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           </div>
         </div>
 
+        <div class="ctx-hist-box" id="ctx-history-box" hidden>
+          <div class="ctx-hist-head">
+            <span class="ctx-hist-left">
+              <span class="ctx-hist-title" data-i18n="contextHistory">Context history</span>
+              <span class="ctx-hist-badge" id="ctx-hist-badge"></span>
+            </span>
+            <span class="ctx-hist-meta" id="ctx-hist-meta"></span>
+          </div>
+          <svg class="ctx-hist-chart" id="ctx-hist-svg" viewBox="0 0 300 42" preserveAspectRatio="none" role="img" tabindex="0" aria-label="Context history"></svg>
+          <div class="ctx-hist-cycle" id="ctx-hist-cycle"></div>
+        </div>
+
         <div class="generation-block" data-generation-block>
           ${presentation.generationMarkup()}
         </div>
@@ -1140,6 +1170,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         ${PV_CONTEXT_ITEMS.map(([key, color, value, pct]) => `<div class="item-row"><span class="dot" style="background:${color}"></span><div class="item-body"><span class="item-label" data-i18n="${key}"></span><span class="item-k">${value}</span><span class="item-pct">${pct}</span></div></div>`).join('')}
       </div></div>
     </div>
+    ${renderCheckCard({ id: 'setting-show-context-history', key: 'showContextHistory', checked: DEFAULT_SETTINGS.showContextHistory })}
     ${renderCheckCard({ id: 'setting-show-request-metrics', helpId: 'request-metrics', key: 'showRequestMetrics', tip: 'requestSectionTip', checked: true })}
     <div class="setting-card setting-option-card metric-setting" data-setting-card="showTurnMetrics" data-layout-key="turnLayout" data-checked="${DEFAULT_SETTINGS.showTurnMetrics}" data-layout="columns">
       <div class="setting-head setting-pair-head">
@@ -1415,7 +1446,11 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     const sidebarTabs = document.querySelector('.sidebar-tabs');
     const fxSection = document.getElementById('sidebar-fx');
     const panel = document.querySelector('.panel');
-    let statsSig, cacheSig, quotaSig;
+    let statsSig, cacheSig, quotaSig, ctxHistorySig;
+    let ctxHistoryViewState = null;
+    let ctxHistoryCoords = [];
+    let ctxHistoryHoverIdx = -1;
+    let ctxHistorySelectedStep = null;
     let sidebarView = 'stats';
     const sidebarScroll = { stats: 0, settings: 0, fx: 0 };
     function syncConversation() {
@@ -1425,6 +1460,10 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         conversationId = id;
         conversationEpoch++;
         lastData = null;
+        ctxHistoryHoverIdx = -1;
+        ctxHistorySelectedStep = null;
+        ctxHistorySig = '';
+        applyContextHistoryHover(-1);
         refreshFailures = sampleCount = 0;
         healthCode = sampleCode = '';
         if (sidebarView === 'stats') panel.setAttribute('data-context-pending', '');
@@ -2419,8 +2458,285 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         document.getElementById('val-out-pct').textContent = ctx.outPct;
         statsSig = sig;
       }
+      renderContextHistory(d.contextHistory, Boolean(d.contextEstimate));
       renderCache(d, now);
       renderQuota(d.quotaGroups, now, d.quotaStaleAt);
+    }
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgEl(tag, attrs = {}) {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+      return node;
+    }
+
+    function applyContextHistoryHover(idx) {
+      const metaEl = document.getElementById('ctx-hist-meta');
+      const svgElNode = document.getElementById('ctx-hist-svg');
+      const hoverLine = document.getElementById('ctx-hist-hover-line');
+      const hoverDot = document.getElementById('ctx-hist-hover-dot');
+      if (!ctxHistoryViewState || !metaEl) return;
+      const summaryAria = [
+        labels.contextHistory,
+        ctxHistoryViewState.badgeText,
+        ctxHistoryViewState.peakText,
+        ctxHistoryViewState.cycleSummary,
+      ].filter(Boolean).join(' · ');
+      if (idx < 0 || idx >= ctxHistoryCoords.length) {
+        ctxHistoryHoverIdx = -1;
+        ctxHistorySelectedStep = null;
+        metaEl.textContent = ctxHistoryViewState.peakText;
+        metaEl.removeAttribute('data-hover');
+        if (svgElNode) svgElNode.setAttribute('aria-label', summaryAria);
+        if (hoverLine) hoverLine.setAttribute('visibility', 'hidden');
+        if (hoverDot) hoverDot.setAttribute('visibility', 'hidden');
+        return;
+      }
+      ctxHistoryHoverIdx = idx;
+      const pt = ctxHistoryCoords[idx];
+      ctxHistorySelectedStep = pt.step;
+      let text = labels.contextHistoryStep
+        .replace('{n}', String(pt.step))
+        .replace('{tokens}', presentation.formatTokens(pt.used));
+      if (pt.compacted) {
+        text += ' · ' + (pt.compactionSource === 'inferred' ? labels.contextHistoryInferred : labels.contextHistoryCompacted);
+      }
+      metaEl.textContent = text;
+      metaEl.dataset.hover = 'true';
+      if (svgElNode) svgElNode.setAttribute('aria-label', labels.contextHistory + ' · ' + text);
+      if (hoverLine) {
+        hoverLine.setAttribute('x1', pt.x.toFixed(1));
+        hoverLine.setAttribute('x2', pt.x.toFixed(1));
+        hoverLine.setAttribute('visibility', 'visible');
+      }
+      if (hoverDot) {
+        hoverDot.setAttribute('cx', pt.x.toFixed(1));
+        hoverDot.setAttribute('cy', pt.y.toFixed(1));
+        hoverDot.setAttribute('fill', pt.compacted ? '#d4940a' : '#388bfd');
+        hoverDot.setAttribute('visibility', 'visible');
+      }
+    }
+
+    function renderContextHistory(history, pendingCompaction = false) {
+      const box = document.getElementById('ctx-history-box');
+      const badge = document.getElementById('ctx-hist-badge');
+      const meta = document.getElementById('ctx-hist-meta');
+      const svg = document.getElementById('ctx-hist-svg');
+      const cycle = document.getElementById('ctx-hist-cycle');
+      if (!box || !badge || !meta || !svg || !cycle) return;
+
+      const enabled = prefs.showContextHistory !== false;
+      const view = presentation.contextHistoryView(history, labels, { pendingCompaction });
+      const sig = JSON.stringify([enabled, document.body.dataset.language, view]);
+      if (sig === ctxHistorySig) return;
+      ctxHistorySig = sig;
+
+      if (!enabled || !view.visible) {
+        box.hidden = true;
+        svg.toggleAttribute('hidden', false);
+        ctxHistoryViewState = null;
+        ctxHistoryCoords = [];
+        ctxHistoryHoverIdx = -1;
+        ctxHistorySelectedStep = null;
+        svg.replaceChildren();
+        svg.setAttribute('aria-label', labels.contextHistory);
+        badge.textContent = '';
+        meta.textContent = '';
+        cycle.textContent = '';
+        cycle.removeAttribute('title');
+        return;
+      }
+
+      box.hidden = false;
+      ctxHistoryViewState = view;
+      badge.textContent = view.badgeText;
+      badge.dataset.compacted = String(view.hasCompactions);
+      cycle.textContent = view.cycleSummary;
+      if (view.cycleTitle) cycle.title = view.cycleTitle;
+      else cycle.removeAttribute('title');
+
+      const pts = view.points;
+      if (pts.length === 0) {
+        svg.toggleAttribute('hidden', true);
+        ctxHistoryCoords = [];
+        ctxHistoryHoverIdx = -1;
+        ctxHistorySelectedStep = null;
+        svg.replaceChildren();
+        meta.textContent = view.peakText;
+        meta.removeAttribute('data-hover');
+        svg.setAttribute('aria-label', [labels.contextHistory, view.badgeText, view.peakText].filter(Boolean).join(' · '));
+        return;
+      }
+      svg.toggleAttribute('hidden', false);
+      const prevSelectedStep = ctxHistorySelectedStep;
+
+      const W = 300;
+      const H = 42;
+      const padX = 5;
+      const padTop = 6;
+      const padBottom = 5;
+      const plotW = W - padX * 2;
+      const plotH = H - padTop - padBottom;
+      const maxY = Math.max(1, view.peakTokens, ...pts.map(p => Number(p?.used || 0)));
+      const firstStep = Number(pts[0]?.step);
+      const lastStep = Number(pts[pts.length - 1]?.step);
+      const useStepScale = pts.length > 1 && Number.isFinite(firstStep) && Number.isFinite(lastStep) && lastStep > firstStep;
+
+      const coords = pts.map((p, i) => {
+        const stepNum = Number(p?.step);
+        const x = pts.length === 1 ? W / 2
+          : useStepScale && Number.isFinite(stepNum)
+            ? padX + ((stepNum - firstStep) / (lastStep - firstStep)) * plotW
+            : padX + (i / (pts.length - 1)) * plotW;
+        const ratio = Math.max(0, Math.min(1, Number(p?.used || 0) / maxY));
+        const y = padTop + plotH - ratio * plotH;
+        return {
+          x,
+          y,
+          step: p.step,
+          used: Number(p?.used || 0),
+          compacted: Boolean(p?.compacted),
+          compactionSource: p?.compactionSource || (p?.compacted ? 'confirmed' : null),
+        };
+      });
+      ctxHistoryCoords = coords;
+
+      const frag = document.createDocumentFragment();
+      const defs = svgEl('defs');
+      const grad = svgEl('linearGradient', { id: 'ctx-hist-grad', x1: '0', y1: '0', x2: '0', y2: '1' });
+      grad.appendChild(svgEl('stop', { offset: '0%', 'stop-color': '#388bfd', 'stop-opacity': '0.24' }));
+      grad.appendChild(svgEl('stop', { offset: '100%', 'stop-color': '#388bfd', 'stop-opacity': '0.02' }));
+      defs.appendChild(grad);
+      frag.appendChild(defs);
+
+      for (const c of coords) {
+        if (!c.compacted) continue;
+        frag.appendChild(svgEl('line', {
+          x1: c.x.toFixed(1),
+          y1: String(padTop - 2),
+          x2: c.x.toFixed(1),
+          y2: String(H - padBottom + 2),
+          stroke: '#d4940a',
+          'stroke-opacity': c.compactionSource === 'inferred' ? '0.3' : '0.45',
+          'stroke-width': '1',
+          'stroke-dasharray': '2 2',
+          'vector-effect': 'non-scaling-stroke',
+        }));
+      }
+
+      if (coords.length >= 2) {
+        const linePts = coords.map(c => c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' ');
+        const bottomY = (H - padBottom).toFixed(1);
+        const areaD = 'M' + coords[0].x.toFixed(1) + ',' + coords[0].y.toFixed(1) + ' '
+          + coords.slice(1).map(c => 'L' + c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' ')
+          + ' L' + coords[coords.length - 1].x.toFixed(1) + ',' + bottomY + ' L' + coords[0].x.toFixed(1) + ',' + bottomY + ' Z';
+        frag.appendChild(svgEl('path', { d: areaD, fill: 'url(#ctx-hist-grad)' }));
+        frag.appendChild(svgEl('polyline', {
+          points: linePts,
+          fill: 'none',
+          stroke: '#388bfd',
+          'stroke-width': '1.6',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'vector-effect': 'non-scaling-stroke',
+        }));
+      }
+
+      if (coords.length > 0) {
+        const last = coords[coords.length - 1];
+        if (!last.compacted) {
+          frag.appendChild(svgEl('circle', {
+            cx: last.x.toFixed(1),
+            cy: last.y.toFixed(1),
+            r: '2.2',
+            fill: '#388bfd',
+          }));
+        }
+      }
+
+      for (const c of coords) {
+        if (!c.compacted) continue;
+        const isInferred = c.compactionSource === 'inferred';
+        frag.appendChild(svgEl('circle', {
+          cx: c.x.toFixed(1),
+          cy: c.y.toFixed(1),
+          r: isInferred ? '2.4' : '2.6',
+          fill: isInferred ? 'var(--background, #141414)' : '#d4940a',
+          stroke: isInferred ? '#d4940a' : 'var(--background, #141414)',
+          'stroke-width': isInferred ? '1.3' : '1',
+        }));
+      }
+
+      frag.appendChild(svgEl('line', {
+        id: 'ctx-hist-hover-line',
+        x1: '0',
+        y1: String(padTop - 2),
+        x2: '0',
+        y2: String(H - padBottom + 2),
+        stroke: 'var(--muted-foreground, #8e8e93)',
+        'stroke-opacity': '0.5',
+        'stroke-width': '1',
+        'stroke-dasharray': '2 2',
+        'vector-effect': 'non-scaling-stroke',
+        visibility: 'hidden',
+      }));
+      frag.appendChild(svgEl('circle', {
+        id: 'ctx-hist-hover-dot',
+        cx: '0',
+        cy: '0',
+        r: '3.2',
+        fill: '#388bfd',
+        stroke: 'var(--background, #141414)',
+        'stroke-width': '1.2',
+        visibility: 'hidden',
+      }));
+
+      svg.replaceChildren(frag);
+      const restoredIdx = prevSelectedStep !== null ? coords.findIndex(c => c.step === prevSelectedStep) : -1;
+      applyContextHistoryHover(restoredIdx);
+    }
+
+    const ctxHistSvg = document.getElementById('ctx-hist-svg');
+    if (ctxHistSvg) {
+      ctxHistSvg.addEventListener('pointermove', event => {
+        if (!ctxHistoryCoords.length) return;
+        const rect = ctxHistSvg.getBoundingClientRect();
+        if (!rect.width) return;
+        const relX = ((event.clientX - rect.left) / rect.width) * 300;
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < ctxHistoryCoords.length; i++) {
+          const dist = Math.abs(ctxHistoryCoords[i].x - relX);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
+        }
+        applyContextHistoryHover(bestIdx);
+      });
+      ctxHistSvg.addEventListener('pointerleave', () => {
+        if (document.activeElement !== ctxHistSvg) applyContextHistoryHover(-1);
+      });
+      ctxHistSvg.addEventListener('focus', () => {
+        if (ctxHistoryCoords.length && ctxHistoryHoverIdx < 0) {
+          applyContextHistoryHover(ctxHistoryCoords.length - 1);
+        }
+      });
+      ctxHistSvg.addEventListener('blur', () => applyContextHistoryHover(-1));
+      ctxHistSvg.addEventListener('keydown', event => {
+        if (!ctxHistoryCoords.length) return;
+        const last = ctxHistoryCoords.length - 1;
+        const cur = ctxHistoryHoverIdx >= 0 ? ctxHistoryHoverIdx : last;
+        let next = null;
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') next = Math.max(0, cur - 1);
+        else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') next = Math.min(last, cur + 1);
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = last;
+        else if (event.key === 'Escape') next = -1;
+        if (next === null) return;
+        event.preventDefault();
+        applyContextHistoryHover(next);
+      });
     }
 
     function renderCache(d, now) {

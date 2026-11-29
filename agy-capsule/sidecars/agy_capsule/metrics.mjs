@@ -151,3 +151,174 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
     turnTerminal,
   };
 }
+
+const MAX_CONTEXT_HISTORY_POINTS = 36;
+
+export function summarizeContextHistory(turns = [], checkpoints = []) {
+  const cpIndices = (Array.isArray(checkpoints) ? checkpoints : [])
+    .map(cp => (typeof cp === 'number' ? cp : Number(cp?.idx)))
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
+  const validTurns = Array.isArray(turns) ? turns.filter(t => Number(t?.contextTokens) > 0) : [];
+  if (validTurns.length === 0) {
+    return {
+      compactions: cpIndices.length,
+      confirmedCompactions: cpIndices.length,
+      inferredCompactions: 0,
+      pendingCheckpoints: cpIndices.length,
+      peakTokens: 0,
+      points: [],
+      cycles: [],
+    };
+  }
+
+  // Filter out stale late-arriving requests whose step position regresses behind already observed turns.
+  const orderedTurns = [];
+  let maxKnownStep = -1;
+  for (const t of validTurns) {
+    const stepPos = Number.isInteger(t?.lastStepIndex) && t.lastStepIndex >= 0 ? t.lastStepIndex : null;
+    if (stepPos !== null) {
+      if (stepPos < maxKnownStep) continue;
+      maxKnownStep = stepPos;
+    }
+    orderedTurns.push({ turn: t, stepPos, hasKnownOrder: stepPos !== null });
+  }
+
+  const confirmedSet = new Set();
+  const boundaryCpCount = new Map();
+  const inferredSet = new Set();
+  let confirmedCompactions = 0;
+  let leadingCheckpoints = 0;
+  let pendingCheckpoints = 0;
+  for (const cpIdx of cpIndices) {
+    const postIdx = orderedTurns.findIndex(item => item.stepPos !== null && item.stepPos >= cpIdx);
+    const hasKnownBefore = postIdx > 0 && orderedTurns.slice(0, postIdx).some(item => item.hasKnownOrder && item.stepPos < cpIdx);
+    if (hasKnownBefore) {
+      confirmedCompactions++;
+      confirmedSet.add(postIdx);
+      boundaryCpCount.set(postIdx, (boundaryCpCount.get(postIdx) || 0) + 1);
+    } else if (postIdx >= 0) {
+      // Checkpoint has no known-order prior sample before it: count it, without drawing an unanchored chart drop.
+      confirmedCompactions++;
+      leadingCheckpoints++;
+    } else {
+      confirmedCompactions++;
+      pendingCheckpoints++;
+    }
+  }
+  for (let i = 1; i < orderedTurns.length; i++) {
+    if (confirmedSet.has(i)) continue;
+    const prev = orderedTurns[i - 1];
+    const curr = orderedTurns[i];
+    // Infer compaction from sharp drops only between consecutively ordered comparable samples.
+    if (prev.hasKnownOrder && curr.hasKnownOrder && curr.turn.contextTokens < prev.turn.contextTokens * 0.7) {
+      inferredSet.add(i);
+    }
+  }
+
+  const orderedBoundaries = [...new Set([...confirmedSet, ...inferredSet])].sort((a, b) => a - b);
+  const totalCompactions = confirmedCompactions + inferredSet.size;
+  let peakTokens = 0;
+  for (const item of orderedTurns) {
+    if (item.turn.contextTokens > peakTokens) peakTokens = item.turn.contextTokens;
+  }
+
+  const cycles = [];
+  let seqCursor = leadingCheckpoints;
+  for (let c = 0; c < orderedBoundaries.length; c++) {
+    const startIdx = c === 0 ? 0 : orderedBoundaries[c - 1];
+    const boundaryIdx = orderedBoundaries[c];
+    let cyclePeak = 0;
+    for (let i = startIdx; i < boundaryIdx; i++) {
+      if (orderedTurns[i].hasKnownOrder && orderedTurns[i].turn.contextTokens > cyclePeak) {
+        cyclePeak = orderedTurns[i].turn.contextTokens;
+      }
+    }
+    const isConfirmed = confirmedSet.has(boundaryIdx);
+    const eventCount = isConfirmed ? (boundaryCpCount.get(boundaryIdx) || 1) : 1;
+    const seq = seqCursor + 1;
+    const seqEnd = seqCursor + eventCount;
+    seqCursor = seqEnd;
+    cycles.push({
+      from: cyclePeak,
+      to: orderedTurns[boundaryIdx].turn.contextTokens,
+      source: isConfirmed ? 'confirmed' : 'inferred',
+      seq,
+      seqEnd,
+    });
+  }
+
+  const fullPoints = orderedTurns.map((item, idx) => {
+    const compactionSource = confirmedSet.has(idx) ? 'confirmed' : inferredSet.has(idx) ? 'inferred' : null;
+    return {
+      step: idx + 1,
+      used: item.turn.contextTokens,
+      compacted: compactionSource !== null,
+      compactionSource,
+    };
+  });
+
+  if (fullPoints.length <= MAX_CONTEXT_HISTORY_POINTS) {
+    return {
+      compactions: totalCompactions,
+      confirmedCompactions,
+      inferredCompactions: inferredSet.size,
+      pendingCheckpoints,
+      peakTokens,
+      points: fullPoints,
+      cycles: cycles.slice(-4),
+    };
+  }
+
+  let peakIdx = 0;
+  for (let i = 0; i < fullPoints.length; i++) {
+    if (fullPoints[i].used > fullPoints[peakIdx].used) peakIdx = i;
+  }
+  const selected = new Set([0, fullPoints.length - 1, peakIdx]);
+  // If the peak itself sits on a compaction boundary, also reserve its predecessor so the pair stays intact.
+  if ((confirmedSet.has(peakIdx) || inferredSet.has(peakIdx)) && peakIdx > 0 && selected.size < MAX_CONTEXT_HISTORY_POINTS) {
+    selected.add(peakIdx - 1);
+  }
+  let allCompactionsPaired = true;
+  // Keep recent compaction pairs [before, after] intact from newest to oldest.
+  for (let c = orderedBoundaries.length - 1; c >= 0; c--) {
+    const idx = orderedBoundaries[c];
+    const pair = idx > 0 ? [idx - 1, idx] : [idx];
+    const needed = pair.filter(p => !selected.has(p));
+    if (selected.size + needed.length > MAX_CONTEXT_HISTORY_POINTS) {
+      allCompactionsPaired = false;
+      break;
+    }
+    for (const p of needed) selected.add(p);
+  }
+
+  if (allCompactionsPaired) {
+    const remaining = MAX_CONTEXT_HISTORY_POINTS - selected.size;
+    if (remaining > 0) {
+      const step = (fullPoints.length - 1) / (remaining + 1);
+      for (let k = 1; k <= remaining; k++) {
+        selected.add(Math.round(k * step));
+      }
+    }
+  }
+
+  const sortedSelected = [...selected].sort((a, b) => a - b);
+  const selectedSet = new Set(sortedSelected);
+  const points = sortedSelected.map(idx => {
+    const pt = fullPoints[idx];
+    if (pt.compacted && idx > 0 && !selectedSet.has(idx - 1)) {
+      return { ...pt, compacted: false, compactionSource: null };
+    }
+    return pt;
+  });
+
+  return {
+    compactions: totalCompactions,
+    confirmedCompactions,
+    inferredCompactions: inferredSet.size,
+    pendingCheckpoints,
+    peakTokens,
+    points,
+    cycles: cycles.slice(-4),
+  };
+}

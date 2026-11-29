@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { summarizeGeneration, summarizeSubagentTurnSpeed, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
+import { summarizeContextHistory, summarizeGeneration, summarizeSubagentTurnSpeed, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
+export { summarizeContextHistory };
 import { classifyRequestError } from './errors.mjs';
 import { summarizeSubagentExecution, summarizeSubagentTurnMetrics, summarizeTurnMetrics } from './turn_metrics.mjs';
 
@@ -393,6 +394,7 @@ export function readConversationSnapshot(dbPath, includeTurnMetrics = true) {
     turn0Tokens,
     totalOutputTokens,
     totalThinkingTokens,
+    contextHistory: summarizeContextHistory(turns, cpRows),
   };
 }
 

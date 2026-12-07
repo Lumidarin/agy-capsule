@@ -13,6 +13,7 @@ import { readCloudConversationSnapshot } from '../agy-capsule/sidecars/agy_capsu
 import { createPresentation } from '../agy-capsule/sidecars/agy_capsule/ui.mjs';
 import { CURRENT_VERSION } from '../agy-capsule/sidecars/agy_capsule/version_check.mjs';
 import { hostFixture } from './cdp-host-fixture.mjs';
+import { sidebarProvider } from '../ide/sidebar.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.argv[2] || 'playwright');
 const launch = { headless: true, ...(process.argv[3] ? { channel: process.argv[3] } : {}) };
@@ -27,6 +28,95 @@ const snapshot = () => ({
   turnSpeed: { userStepIndex: 20, generation: { requestIndex: 4, tps: 100 }, hasActiveStep: false, completedAtMs: Date.now() },
   prefs: { ...DEFAULT_SETTINGS, showSpeed: false },
   quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: .58 }, { window: 'weekly', remainingFraction: .55 }] }],
+});
+
+await test('IDE settings hide unsupported cards even with imported desktop preferences', async t => {
+  const browser = await chromium.launch(launch);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const data = snapshot();
+  data.prefs = { ...data.prefs, launchPanel: true, bgWallpaperEnabled: true, inputPet: true, customBubbleColorEnabled: true };
+  const webview = { onDidReceiveMessage: () => ({ dispose() {} }) };
+  sidebarProvider('test', { '/api/context': () => data, '/api/settings': () => data.prefs,
+    '/api/ide/install': () => ({}) }, { sideChatEnabled: () => false }).resolveWebviewView({ webview, onDidDispose() {} });
+  await page.addInitScript(data => {
+    window.requests = [];
+    window.acquireVsCodeApi = () => ({ postMessage({ id, path, data: patch }) {
+      window.requests.push(path);
+      let result = {};
+      if (path === '/api/context') result = data;
+      if (path === '/api/settings') result = data.prefs = { ...data.prefs, ...patch };
+      window.postMessage({ id, status: 200, body: result }, '*');
+    } });
+  }, data);
+  await page.route('http://agy.test/**', route => route.fulfill({ body: webview.html, contentType: 'text/html' }));
+  await page.goto('http://agy.test/');
+  await page.locator('#sidebar-tab-settings').click();
+  assert.equal(await page.locator('#sidebar-settings').isVisible(), true);
+  assert.equal(await page.locator('#setting-side-chat-capsules').isVisible(), true);
+  assert.equal(await page.locator('[data-settings-scope="launch"], [data-settings-scope="wallpaper"], [data-settings-scope="pet"], #setting-timeline, #setting-custom-bubble-color, #setting-export-quota-json').count(), 0);
+  await page.locator('label').filter({ has: page.locator('#setting-usage-activity') }).click();
+  await page.waitForFunction(() => window.requests.includes('/api/settings'));
+  assert.equal(await page.locator('#setting-usage-activity').isChecked(), true);
+  assert.deepEqual(await page.evaluate(() => window.requests.filter(path => /wallpaper|pet-image/.test(path))), []);
+});
+
+await test('VS Code stats follow an exact hidden composer without mounting or guessing a route', async t => {
+  const browser = await chromium.launch(launch);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const id = '11111111-1111-1111-1111-111111111111';
+  const other = '22222222-2222-2222-2222-222222222222';
+  await page.route('http://agy.test/**', route => route.fulfill({ body: '', contentType: 'text/html' }));
+  await page.goto('http://agy.test/c/' + other);
+  await page.setContent(`<main hidden data-testid="conversation-view" data-cascade-id="${id}"><div class="agy-composer-footer"><div><button>Model</button></div></div></main>`);
+  await page.evaluate(buildRuntimeBundle(owner, null, true).code);
+  const read = () => page.evaluate(owner => {
+    const state = globalThis.__agyCapsuleDeck.readState(owner);
+    return { conversationId: state.conversationId, panes: state.panes.length };
+  }, owner);
+  assert.deepEqual(await read(), { conversationId: id, panes: 0 });
+  assert.equal(await page.locator('[data-agy-capsule-main]').count(), 0);
+  await page.locator('main').evaluate(el => el.parentElement.append(el.cloneNode(true)));
+  assert.deepEqual(await read(), { conversationId: '', panes: 0 }, 'ambiguous hidden composers do not select a chat');
+  await page.locator('main').last().evaluate(el => el.remove());
+  await page.locator('main').evaluate(el => { el.hidden = false; el.removeAttribute('data-cascade-id'); });
+  assert.deepEqual(await read(), { conversationId: '', panes: 1 }, 'the route cannot substitute for a missing DOM ID');
+});
+
+await test('VS Code reads native quota with editor focus and pauses when its window is in the background', async t => {
+  const browser = await chromium.launch(launch);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.setContent('<main data-testid="conversation-view"><div class="agy-composer-footer"><div><button data-testid="model-selector-trigger">Gemini</button></div></div></main>');
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+    window.quotaReads = 0;
+    window.hideComposer = false;
+    Object.defineProperty(document, 'hidden', { get: () => window.hideComposer });
+    document.querySelector('button').__reactFiber$fixture = { memoizedProps: { value: {
+      async retrieveUserQuotaSummary() {
+        window.quotaReads++;
+        return { groups: [{ displayName: 'Gemini Models', buckets: [{ window: '5h', remainingFraction: .64 }] }] };
+      },
+    } } };
+  });
+  await page.evaluate(buildRuntimeBundle(owner, null, true).code);
+  const state = (hostWindowFocused) => page.evaluate(([owner, hostWindowFocused]) =>
+    window.__agyCapsuleDeck.readState(owner, { hostWindowFocused, includeQuota: true }), [owner, hostWindowFocused]);
+  await state(false);
+  await apply(page, { ...snapshot(), useComposerQuota: true });
+  assert.equal(await page.evaluate(() => window.quotaReads), 0);
+  assert.equal((await state(true)).pageActive, true);
+  await page.locator('[data-k="pill5h"]').filter({ hasText: '64%' }).waitFor();
+  assert.equal(await page.evaluate(() => window.quotaReads), 1);
+  assert.equal((await state(false)).pageActive, false);
+  await page.clock.fastForward(90_000);
+  assert.equal(await page.evaluate(() => window.quotaReads), 1);
+  await page.evaluate(() => { window.hideComposer = true; });
+  assert.equal((await state(true)).pageActive, false);
+  assert.equal(await page.evaluate(() => window.quotaReads), 1);
 });
 
 await test('Footer probe and capsules mount on all visible split composers and release hidden ones', async t => {
@@ -666,7 +756,7 @@ await test('Sidebar version bar saves its toggle and reports manual checks', asy
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
   assert.equal(await toggle.getAttribute('data-active'), 'true');
   assert.match(await toggle.getAttribute('title'), /關閉後不再於背景檢查/);
-  assert.equal(await toggle.evaluate(el => getComputedStyle(el).borderTopColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await toggle.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
   const [toggleBox, checkBox] = await Promise.all([toggle.boundingBox(), check.boundingBox()]);
   assert.ok(Math.abs((toggleBox.y + toggleBox.height / 2) - (checkBox.y + checkBox.height / 2)) < 2, 'both buttons are in one row');
 
@@ -693,7 +783,7 @@ await test('Sidebar version bar saves its toggle and reports manual checks', asy
   response = update;
   await check.click();
   await page.locator('#version-notice[data-state="available"]').waitFor();
-  assert.equal(await title.textContent(), `發現新版本:\u00a0${CURRENT_VERSION} → 1.5.0`);
+  assert.equal(await title.textContent(), `${CURRENT_VERSION} → 1.5.0`);
   const geometry = await title.evaluate(el => {
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -1188,10 +1278,12 @@ await test('Model picker submits one host option and releases the native trigger
   await page.getByRole('menuitem', { name: 'Argon (High)', exact: true }).click();
   assert.deepEqual(await page.evaluate(() => window.calls), [['Argon (High)', 'fixture', false]]);
   assert.equal(await picker.textContent(), 'Argon High');
-  assert.equal(await page.locator('textarea').inputValue(), 'draft');
+  assert.equal(await page.locator('main > textarea').inputValue(), 'draft');
   await picker.click();
-  await trigger.evaluate(button => { button.__reactFiber$fixture.memoizedProps.conversationId = 'other'; });
-  await page.getByRole('menuitem', { name: 'Fixed', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Fixed', exact: true }).evaluate(button => {
+    document.querySelector('[data-testid="model-selector-trigger"]').__reactFiber$fixture.memoizedProps.conversationId = 'other';
+    button.click();
+  });
   assert.equal(await page.evaluate(() => window.calls.length), 1);
   data.prefs.modelEffortPicker = false;
   await apply(page, data);
@@ -1608,7 +1700,7 @@ await test('IDE composer shows real quota windows and only shows the third capsu
   await alert.waitFor({ state: 'hidden', timeout: 3000 });
 });
 
-await test('IDE keeps dated quota on read failure, recovers, and honors expiry and explicit empty results', async t => {
+await test('IDE keeps dated quota on read failure or prolonged age and clears it on an explicit empty result', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());
   const page = await browser.newPage();
@@ -1632,7 +1724,14 @@ await test('IDE keeps dated quota on read failure, recovers, and honors expiry a
   const quota = page.locator('[data-el="grpQuota"]');
   const sample = async (mode, delta) => {
     await page.evaluate(([m,n]) => { window.quotaMode = m; window.clock += n; }, [mode, delta]);
-    await apply(page, data); await apply(page, data);
+    await apply(page, data);
+    await page.evaluate(() => window.__agyCapsuleQuotaManualRefresh());
+    await page.waitForFunction(([owner, mode]) => {
+      const q = window.__agyCapsuleDeck.readState(owner, { includeQuota: true }).quotaSnapshot;
+      if (mode === 'fail' || mode === 'malformed') return q?.stale;
+      return q?.at === window.clock && !q.stale && (mode !== 'empty' || !q.groups.length);
+    }, [owner, mode]);
+    await apply(page, data);
   };
   await sample('ok', 0);
   assert.equal(await quota.locator('[data-k="pill5h"]').innerText(), '88%');
@@ -1644,7 +1743,9 @@ await test('IDE keeps dated quota on read failure, recovers, and honors expiry a
   await sample('recovered', 16_000);
   assert.equal(await quota.locator('[data-k="pill5h"]').innerText(), '64%');
   assert.doesNotMatch(await quota.locator('.dk-pill').getAttribute('aria-label'), /Last updated/);
-  await sample('fail', 120_001); assert.equal(await quota.isVisible(), false);
-  await sample('ok', 16_000); assert.equal(await quota.isVisible(), true);
+  await page.evaluate(() => { window.clock += 10 * 60_000; });
+  await apply(page, data);
+  assert.equal(await quota.locator('[data-k="pill5h"]').innerText(), '64%');
+  assert.match(await quota.locator('.dk-pill').getAttribute('aria-label'), /Last updated/);
   await sample('empty', 16_000); assert.equal(await quota.isVisible(), false);
 });

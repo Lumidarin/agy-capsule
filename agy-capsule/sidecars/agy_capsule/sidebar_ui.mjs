@@ -135,7 +135,21 @@ const PV_CONTEXT_ITEMS = [['turn0', '#d4940a', '14.6K', '3%'], ['read', '#388bfd
 const PV_TURN_ITEMS = [['elapsed', 'turnLabel', '42s'], ['requests', 'turnReqsLabel', '2'], ['thinking', 'turnThinking', '640'], ['write', 'turnWrite', '1.4K']];
 
 export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEASES_URL = '', versionRoute: VERSION_ROUTE = '/api/version',
-  updateRoute: UPDATE_ROUTE = '/api/update', diagnosticSystem = '', ide = null, desktopPet = false }) {
+  updateRoute: UPDATE_ROUTE = '/api/update', diagnosticSystem = '', ide = null, desktopPet = false,
+  composer = {}, routes = {}, quotaExporter = null }) {
+  // Optional cards follow the same handlers the host actually registers. Don't
+  // infer availability from the product name, transient connection or saved prefs.
+  const hasComposer = name => typeof composer[name] === 'function';
+  const hasRoute = path => typeof routes[path] === 'function';
+  const chat = hasComposer('sideChatEnabled');
+  const timeline = hasComposer('readTimeline');
+  const bubbleColors = hasComposer('readBubbleColors') && hasComposer('readDefaultBubbleColor');
+  const launch = hasComposer('readLaunchPanel') && hasRoute('/api/launch-wallpaper');
+  const wallpaper = hasComposer('readBgWallpaper') && hasRoute('/api/bg-wallpaper');
+  const inputPet = hasComposer('readInputPet') && hasRoute('/api/pet-image');
+  const ideMaintenance = ['check', 'install', 'repair', 'data-directory', 'updates']
+    .filter(action => hasRoute('/api/ide/' + (action === 'updates' ? 'check' : action)))
+    .map(action => `<button type="button" data-ide-action="${action}"${action === 'updates' ? ' aria-pressed="false"' : ''}></button>`).join('');
   return `<!DOCTYPE html>
 <html translate="no">
 <head>
@@ -1272,7 +1286,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
   <div class="usage-tooltip" id="usage-tooltip" role="tooltip" hidden></div>
 
   <section class="settings sidebar-view" id="sidebar-settings" role="tabpanel" aria-labelledby="sidebar-tab-settings" tabindex="0" hidden>
-    ${ide ? '<div class="ide-tools" id="ide-maintenance"><button type="button" data-ide-action="check"></button><button type="button" data-ide-action="install"></button><button type="button" data-ide-action="repair"></button><button type="button" data-ide-action="data-directory"></button><button type="button" data-ide-action="updates" aria-pressed="false"></button></div>' : ''}
+    ${ide ? `<div class="ide-tools" id="ide-maintenance">${ideMaintenance}</div>` : ''}
     ${renderCheckCard({ id: 'setting-notify-cdp-restart', helpId: 'notify-cdp-restart', key: 'notifyCdpRestart', tip: 'cdpRestartPreview', checked: DEFAULT_SETTINGS.notifyCdpRestart })}
     ${renderPickCard('settingsLanguage', [
       ['en', '', 'EN'],
@@ -1514,7 +1528,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ])}
     ${renderCheckCard({ id: 'setting-hide-unavailable-quota', key: 'hideUnavailableQuota', checked: DEFAULT_SETTINGS.hideUnavailableQuota })}
     ${renderCheckCard({ id: 'setting-highlight-active-model', key: 'highlightActiveModel', checked: false })}
-    ${!ide ? renderCheckCard({ id: 'setting-export-quota-json', key: 'exportQuotaJson', tip: 'exportQuotaJsonTip', checked: DEFAULT_SETTINGS.exportQuotaJson }) : ''}
+    ${typeof quotaExporter?.publish === 'function' ? renderCheckCard({ id: 'setting-export-quota-json', key: 'exportQuotaJson', tip: 'exportQuotaJsonTip', checked: DEFAULT_SETTINGS.exportQuotaJson }) : ''}
 
     <div class="settings-scope" data-settings-scope="usage" data-i18n="usageSection"></div>
     ${renderCheckCard({ id: 'setting-usage-capsule', helpId: 'usage-capsule', key: 'showUsageCapsule', tip: 'showUsageCapsuleTip', checked: DEFAULT_SETTINGS.showUsageCapsule })}
@@ -1544,10 +1558,10 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       </div>
     </div>
 
-    <div class="settings-scope" data-settings-scope="chat" data-i18n="chatWindowSection"></div>
-    ${renderCheckCard({ id: 'setting-side-chat-capsules', helpId: 'side-chat-capsules', key: 'showSideChatCapsules', tip: 'sideChatCapsulesTip', checked: DEFAULT_SETTINGS.showSideChatCapsules })}
-    ${renderCheckCard({ id: 'setting-timeline', helpId: 'timeline', key: 'showTimeline', tip: 'showTimelineTip', checked: DEFAULT_SETTINGS.showTimeline })}
-    <div class="setting-card pv-bubble-card metric-setting" data-setting-card="customBubbleColorEnabled" data-checked="${DEFAULT_SETTINGS.customBubbleColorEnabled}">
+    ${chat || timeline || bubbleColors ? '<div class="settings-scope" data-settings-scope="chat" data-i18n="chatWindowSection"></div>' : ''}
+    ${chat ? renderCheckCard({ id: 'setting-side-chat-capsules', helpId: 'side-chat-capsules', key: 'showSideChatCapsules', tip: 'sideChatCapsulesTip', checked: DEFAULT_SETTINGS.showSideChatCapsules }) : ''}
+    ${timeline ? renderCheckCard({ id: 'setting-timeline', helpId: 'timeline', key: 'showTimeline', tip: 'showTimelineTip', checked: DEFAULT_SETTINGS.showTimeline }) : ''}
+    ${bubbleColors ? `<div class="setting-card pv-bubble-card metric-setting" data-setting-card="customBubbleColorEnabled" data-checked="${DEFAULT_SETTINGS.customBubbleColorEnabled}">
       <div class="setting-head">
         <div class="pv-bubble-left">
           <label class="setting-check">
@@ -1562,9 +1576,9 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         <div class="pv-bubble-msg" data-i18n="bubblePreviewUser"></div>
         <div class="pv-bubble-reply" data-i18n="bubblePreviewAgent"></div>
       </div>
-    </div>
+    </div>` : ''}
 
-    <div class="settings-scope" data-settings-scope="launch" data-i18n="launchSection"></div>
+    ${launch ? `<div class="settings-scope" data-settings-scope="launch" data-i18n="launchSection"></div>
     ${renderCheckCard({ id: 'setting-launch-panel', helpId: 'launch-panel', key: 'launchPanel', tip: 'launchPanelTip', checked: DEFAULT_SETTINGS.launchPanel })}
     <div class="setting-card pv-launch-card" id="setting-launch-options"${DEFAULT_SETTINGS.launchPanel ? '' : ' hidden'}>
       <div class="pv-launch-row" data-setting-card="launchWallpaper">
@@ -1639,9 +1653,9 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       <label class="pv-launch-row pv-launch-subrow" data-setting-card="launchModelsStyle"><span class="setting-label" data-i18n="launchModelsStyle"></span>
         <select name="launchModelsStyle"><option value="vertical" data-i18n="launchModelsVertical"></option><option value="horizontal" data-i18n="launchModelsHorizontal"></option></select>
       </label>
-    </div>
+    </div>` : ''}
 
-    <div class="settings-scope" data-settings-scope="wallpaper" data-i18n="bgWallpaperSection"></div>
+    ${wallpaper ? `<div class="settings-scope" data-settings-scope="wallpaper" data-i18n="bgWallpaperSection"></div>
     ${renderCheckCard({ id: 'setting-bg-wallpaper', key: 'bgWallpaperEnabled', checked: DEFAULT_SETTINGS.bgWallpaperEnabled })}
     <div class="setting-card pv-launch-card" id="setting-bg-wallpaper-options"${DEFAULT_SETTINGS.bgWallpaperEnabled ? '' : ' hidden'} data-input-setting="bgFocusX">
       <div class="pv-launch-row metric-setting" data-setting-card="bgWallpaper" data-input-setting="bgFocusY">
@@ -1673,11 +1687,11 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           <span class="pv-launch-end pv-launch-lo">0px</span><input name="bgBlur" type="range" min="0" max="24" step="1" /><span class="pv-bg-val" id="bg-blur-val">0px</span>
         </label>
       </div>
-    </div>
+    </div>` : ''}
 
-    <div class="settings-scope" data-settings-scope="pet" data-i18n="inputPetSection"></div>
+    ${desktopPet || inputPet ? '<div class="settings-scope" data-settings-scope="pet" data-i18n="inputPetSection"></div>' : ''}
     ${desktopPet ? renderCheckCard({ id: 'setting-desktop-pet', helpId: 'desktop-pet', key: 'showDesktopPet', tip: 'desktopPetTip', checked: DEFAULT_SETTINGS.showDesktopPet }) : ''}
-    ${renderCheckCard({ id: 'setting-input-pet', helpId: 'input-pet', key: 'inputPet', tip: 'inputPetTip', checked: DEFAULT_SETTINGS.inputPet })}
+    ${inputPet ? `${renderCheckCard({ id: 'setting-input-pet', helpId: 'input-pet', key: 'inputPet', tip: 'inputPetTip', checked: DEFAULT_SETTINGS.inputPet })}
     <div class="setting-card pv-launch-card" id="setting-pet-options"${DEFAULT_SETTINGS.inputPet ? '' : ' hidden'}>
       <label class="pv-launch-row" data-setting-card="inputPetKind"><span class="setting-label" data-i18n="inputPetKind"></span>
         <select name="inputPetKind"><option value="sprite" data-i18n="inputPetKindSprite"></option><option value="custom" data-i18n="inputPetKindCustom"></option></select>
@@ -1695,7 +1709,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         <div class="pv-launch-row" data-pet-state="sleeping"><span class="setting-label" data-i18n="petState_sleeping"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="sleeping" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="sleeping" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
         <div class="pv-launch-note" data-i18n="inputPetCustomHint"></div>
       </div>
-    </div>
+    </div>` : ''}
   </section>
 
   <section class="settings settings-fx sidebar-view" id="sidebar-fx" role="tabpanel" aria-labelledby="sidebar-tab-fx" tabindex="0" hidden>
@@ -3213,6 +3227,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       if (launchCropBtn) launchCropBtn.hidden = activeId === 'none' || !activeItem || activeItem.kind === 'html';
     }
     async function loadLaunchGallery() {
+      if (!launchGridEl) return;
       launchGalleryLoaded = true;
       try {
         const res = await postApi('/api/launch-wallpaper', { action: 'list' });
@@ -3323,6 +3338,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       if (bgCropBtn) bgCropBtn.hidden = activeId === 'none' || !activeItem;
     }
     async function loadBgGallery() {
+      if (!bgGridEl) return;
       bgGalleryLoaded = true;
       try {
         const res = await postApi('/api/bg-wallpaper', { action: 'list' });

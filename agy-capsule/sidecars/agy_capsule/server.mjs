@@ -636,8 +636,23 @@ function savePetImage(data) {
   return settingsStore.update({ inputPetImages: petImageStore.present() });
 }
 
+const composerFeatures = {
+  readBubbleColors: convId => bubbleColorStore.readConversation(convId),
+  readDefaultBubbleColor: () => { const s = settingsStore.read(); return s.customBubbleColorEnabled ? (s.themeColor || 'blue') : 'none'; },
+  readTimeline,
+  sideChatEnabled: () => settingsStore.read().showSideChatCapsules === true,
+  readLaunchPanel,
+  readBgWallpaper,
+  readInputPet,
+};
+const assetRoutes = {
+  '/api/launch-wallpaper': saveLaunchWallpaper,
+  '/api/bg-wallpaper': saveBgWallpaper,
+  '/api/pet-image': savePetImage,
+};
 const UI_HTML = createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEASES_URL, versionRoute: VERSION_ROUTE,
-  updateRoute: UPDATE_ROUTE, diagnosticSystem, desktopPet: petSupported });
+  updateRoute: UPDATE_ROUTE, diagnosticSystem, desktopPet: petSupported, composer: composerFeatures,
+  routes: assetRoutes, quotaExporter });
 
 const rememberCloudTelemetry = cloudTelemetryStore.set;
 export { inspectConversation, inspectUsage, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry };
@@ -822,9 +837,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     desktopPet?.sync();
     return prefs;
   }, 'POST');
-  app.api('/api/launch-wallpaper', (data) => saveLaunchWallpaper(data), 'POST');
-  app.api('/api/bg-wallpaper', (data) => saveBgWallpaper(data), 'POST');
-  app.api('/api/pet-image', (data) => savePetImage(data), 'POST');
+  for (const [route, handler] of Object.entries(assetRoutes)) app.api(route, handler, 'POST');
   app.api(VERSION_ROUTE, async data => {
     const res = await checkVersion(data?.mode);
     if (data?.mode === 'auto' || data?.mode === 'manual') {
@@ -859,14 +872,8 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     onManualQuotaRefresh: () => quotaScheduler.requestManualRefresh(),
     onEffortSettingsPatch: patch => settingsStore.update(patch),
     onBubbleColorPatch: patches => bubbleColorStore.applyPatches(patches),
-    readBubbleColors: convId => bubbleColorStore.readConversation(convId),
-    readDefaultBubbleColor: () => { const s = settingsStore.read(); return s.customBubbleColorEnabled ? (s.themeColor || 'blue') : 'none'; },
-    readTimeline,
-    sideChatEnabled: () => settingsStore.read().showSideChatCapsules === true,
-    readLaunchPanel,
-    readBgWallpaper,
+    ...composerFeatures,
     readUsageData,
-    readInputPet,
     readUpdateState,
     onUpdateAction: handleUpdateAction,
   });

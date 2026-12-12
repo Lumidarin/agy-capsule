@@ -3130,16 +3130,19 @@ export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling, vscodeSideb
 
 export { pageMount, toView };
 
-// The host publishes its HTTP (language server) and HTTPS (composer) ports
-// together. Match the current session, not the newest record on disk.
-// Local desktop hosts write daemon/hub_<httpPort>.json; SSH remote hubs write
-// daemon/ls_<hash>.json with the same httpPort/httpsPort fields.
+// The host publishes its HTTP (language server, and composer on Desktop 2.40+)
+// and HTTPS (composer on earlier Desktop builds) ports together. Match the
+// current session, not the newest record on disk. Local desktop hosts write
+// daemon/hub_<httpPort>.json; SSH remote hubs write daemon/ls_<hash>.json with
+// the same httpPort/httpsPort fields.
+const isValidPort = port => Number.isInteger(port) && port >= 1 && port <= 65535;
+
 function readDaemonHub(root, httpPort) {
   const daemonDir = join(root, 'daemon');
   const parseValid = file => {
     try {
       const hub = JSON.parse(readFileSync(join(daemonDir, file), 'utf8'));
-      if (hub?.httpPort === httpPort && Number.isInteger(hub.httpsPort) && hub.httpsPort >= 1 && hub.httpsPort <= 65535) {
+      if (hub?.httpPort === httpPort && isValidPort(hub.httpPort)) {
         return hub;
       }
     } catch {}
@@ -3157,6 +3160,13 @@ function readDaemonHub(root, httpPort) {
   return null;
 }
 
+function toOriginSet(value) {
+  if (typeof value === 'string') return value ? new Set([value]) : null;
+  if (!value || typeof value[Symbol.iterator] !== 'function') return null;
+  const set = new Set([...value].filter(item => typeof item === 'string' && item));
+  return set.size ? set : null;
+}
+
 export function createComposerOriginResolver(productRoots = [], env = process.env, now = Date.now) {
   let session;
   return async function composerOrigin() {
@@ -3167,11 +3177,15 @@ export function createComposerOriginResolver(productRoots = [], env = process.en
     for (const root of productRoots) {
       const hub = readDaemonHub(root, httpPort);
       if (!hub) continue;
-      const origin = new URL('https://127.0.0.1:' + hub.httpsPort).origin;
-      if (!session || session.address !== address || session.token !== token || session.origin !== origin || session.pid !== hub.pid) {
-        session = { address, token, origin, pid: hub.pid, verified: false, retryAt: 0, delay: 4000 };
+      const origins = Object.freeze([
+        new URL('http://127.0.0.1:' + hub.httpPort).origin,
+        ...(isValidPort(hub.httpsPort) ? [new URL('https://127.0.0.1:' + hub.httpsPort).origin] : []),
+      ]);
+      const originKey = origins.join('|');
+      if (!session || session.address !== address || session.token !== token || session.originKey !== originKey || session.pid !== hub.pid) {
+        session = { address, token, originKey, origins, pid: hub.pid, verified: false, retryAt: 0, delay: 4000 };
       }
-      if (session.verified) return origin;
+      if (session.verified) return session.origins;
       if (now() < session.retryAt) return null;
       // The hub and the sidecar use distinct credentials. Ask the LS itself;
       // never send the sidecar credential to a redirected or non-loopback URL.
@@ -3181,7 +3195,7 @@ export function createComposerOriginResolver(productRoots = [], env = process.en
           body: '{}', redirect: 'error', signal: AbortSignal.timeout(3000),
         });
         await res.body?.cancel();
-        if (res.ok) { session.verified = true; return origin; }
+        if (res.ok) { session.verified = true; return session.origins; }
       } catch { /* A starting or unavailable LS is not proof of identity. */ }
       session.retryAt = now() + session.delay;
       session.delay = Math.min(60_000, session.delay * 2);
@@ -3312,23 +3326,24 @@ export function startDeckInjector(inspect, options = {}) {
       }));
       const reachable = results.filter(result => result.status === 'fulfilled').map(result => result.value);
       if (!reachable.length) throw results[0].reason;
-      const origin = await composerOrigin();
+      const allowed = toOriginSet(await composerOrigin());
       cachedPages = [];
       for (const { targets, wsOrigin } of reachable) {
         let matched = targets.filter(t => {
-          if (!origin || (options.isComposerTarget ? !options.isComposerTarget(t) : t?.type !== 'page') || typeof t.id !== 'string' || !t.id || !URL.canParse(t.url) || new URL(t.url).origin !== origin || !URL.canParse(t.webSocketDebuggerUrl)) return false;
+          if (!allowed || (options.isComposerTarget ? !options.isComposerTarget(t) : t?.type !== 'page') || typeof t.id !== 'string' || !t.id || !URL.canParse(t.url) || !allowed.has(new URL(t.url).origin) || !URL.canParse(t.webSocketDebuggerUrl)) return false;
           const ws = new URL(t.webSocketDebuggerUrl);
           return ws.origin === wsOrigin && ws.pathname === '/devtools/page/' + t.id && !ws.username && !ws.password && !ws.search && !ws.hash;
         });
         if (options.filterWindowTargets && matched.length) matched = await options.filterWindowTargets(matched, targets, wsOrigin);
         if (matched.length) { cachedPages = matched; break; }
       }
-      if (origin && cachedPages.length > 0) lastListAt = now();
-      discovery = origin ? 'ok' : 'unverified';
-      if (!origin) logOnce('composer origin not verified for this host session; footer paused');
+      if (allowed && cachedPages.length > 0) lastListAt = now();
+      discovery = allowed ? 'ok' : 'unverified';
+      if (!allowed) logOnce('composer origin not verified for this host session; footer paused');
       const targetsById = new Map(cachedPages.map(t => [t.id, t]));
       for (const [id, entry] of sockets) {
-        if (targetsById.get(id)?.webSocketDebuggerUrl !== entry.debuggerUrl || entry.origin !== origin) retire(entry, id);
+        const target = targetsById.get(id);
+        if (target?.webSocketDebuggerUrl !== entry.debuggerUrl || !allowed?.has(entry.origin) || (target && new URL(target.url).origin !== entry.origin)) retire(entry, id);
       }
       return cachedPages;
     } catch (error) { discovery = 'unreachable'; logOnce('CDP list failed: ' + error.message); return []; }

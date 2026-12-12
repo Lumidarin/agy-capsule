@@ -25,16 +25,16 @@ test('historical provisional posts are not forecasts; only enabled panels get on
   assert.ok(compact.includes(last.source.url));
   assert.ok(html.indexOf('dk-reset-news') < html.indexOf('dk-q-group'));
   assert.match(render(data), />6 天前重置<\/a>/);
-  assert.doesNotMatch(render(data), /自动识别|可能重置|待核实/);
+  assert.doesNotMatch(render(data), /自动识别|社区推测|待核实/);
 });
 
 test('expired hints disappear; a scheduled time does not by itself mean a reset', () => {
   const hint = { ...data, active_watch: { observed_at: iso(now - minute), expires_at: iso(now + minute),
     tweet_url: 'javascript:alert(1)', text: '@abc <img>' } };
-  assert.match(render(hint), /title="“&lt;img&gt;”[^"]*">近期可能重置 · 1 分钟前</);
+  assert.match(render(hint), /title="“&lt;img&gt;”[^"]*">社区推测 · 1 分钟前</);
   assert.doesNotMatch(render(hint), /6 天前|team\/status\/123/);
   assert.doesNotMatch(render(hint), /javascript:|<img>/);
-  assert.doesNotMatch(render(hint, now + minute), /可能重置/);
+  assert.doesNotMatch(render(hint, now + minute), /社区推测/);
   const due = new Date(2026, 11, 13, 10).getTime();
   const planned = { ...hint, scheduled_reset: { scheduled_for: iso(due), status: 'pending' } };
   assert.match(render(planned), /预计明天 10:00 重置/);

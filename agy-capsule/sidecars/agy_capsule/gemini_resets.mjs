@@ -75,7 +75,7 @@ export function resetHeader(s, language, escape, now = Date.now(), showSource = 
       : en ? 'Reset expected ' + day + time : tr('预计','預計','') + day + ' ' + time + tr(' 重置',' 重設','');
     text = link(s.planUrl, label, date.toLocaleString(locale));
   } else if (hintActive) {
-    text = link(s.hintUrl, tr('近期可能重置','近期可能重設','Possible reset soon') + ' · ' + age,
+    text = link(s.hintUrl, tr('社区推测','社群推測','Community speculation') + ' · ' + age,
       s.hint ? '“' + s.hint + '” · ' + stamp : stamp);
   } else if (!s.at) return '';
   else if (mins < 1440) {

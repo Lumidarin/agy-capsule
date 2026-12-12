@@ -36,7 +36,7 @@ const PORT_FILE =
 // Side panels reuse the native footer. Select all visible owning main views
 // (including split panes), never the side-panel composers; geometry only tells
 // us whether a candidate is on screen.
-function findMainFooters() {
+function findMainFooters(allowHidden = false) {
   const items = [];
   const nonMain = '[data-side-panel-composer], [data-testid="side-question-tab-content"], [data-testid="subagent-tab-composer"], [data-testid="voice-dock-composer"]';
   for (const el of document.querySelectorAll('.agy-composer-footer > div:first-child')) {
@@ -45,10 +45,12 @@ function findMainFooters() {
     // New-conversation surfaces have the host's input and media scope, but
     // no conversation-view until the conversation starts.
     if (!view && !el.closest('[data-testid="agent-input-box"]')?.closest('[data-media-drop-scope]')) continue;
-    if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
-    const r = el.getBoundingClientRect();
-    if (Math.min(r.bottom, innerHeight) <= Math.max(r.top, 0) ||
-        Math.min(r.right, innerWidth) <= Math.max(r.left, 0)) continue;
+    if (!allowHidden) {
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const r = el.getBoundingClientRect();
+      if (Math.min(r.bottom, innerHeight) <= Math.max(r.top, 0) ||
+          Math.min(r.right, innerWidth) <= Math.max(r.left, 0)) continue;
+    }
     const pane = view?.closest('[data-pane-id]') || el.closest('[data-pane-id]') || null;
     items.push({ footer: el, view: view || null, pane, hasView: Boolean(view), focused: !(pane && pane.hasAttribute('data-pane-unfocused')) });
   }
@@ -260,6 +262,14 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-effort { color: inherit; opacity: 0.7; font-weight: 350; }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-orch-ico { width: 13px; height: 13px; flex-shrink: 0; display: block; opacity: 0.68; }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-down { width: 14px; height: 14px; flex-shrink: 0; display: block; }
+        #deck-metrics-strip .dk-vscode-row > [data-el="grpCtx"] { margin-right: auto; }
+        #deck-metrics-strip:has(> .dk-vscode-row) button.dk-pill[data-el="modelPicker"] {
+          min-width: 0; flex: 0 1 auto; margin-right: 0; overflow: hidden;
+        }
+        #deck-metrics-strip button[data-compact-effort] .dk-mp-effort { display: none; }
+        #deck-metrics-strip button.dk-pill[data-el="modelPicker"][data-compact-effort] {
+          padding-inline: 2px; gap: 2px;
+        }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"]:hover,
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"]:focus-visible,
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"][aria-expanded="true"] {
@@ -1234,6 +1244,17 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       <div class="usage-calendar" data-el="usageCal" role="dialog" aria-modal="false" hidden></div>
     `;
 
+    // Keep the optional replacement model picker at the native trigger position.
+    // Only the metrics get their own row above the VS Code composer toolbar.
+    if (mainOptions?.vscodeSidebar) {
+      const row = document.createElement('div');
+      row.className = 'dk-vscode-row';
+      row.style.cssText = 'position:absolute;inset:0 4px auto;display:flex;align-items:center;height:26px';
+      row.append(...root.querySelectorAll(':scope > .dk-grp'));
+      root.append(row);
+      root.style.display = 'contents';
+    }
+
     // Only native layout integration stays outside the shadow boundary.
     let nativeStyle = null;
     if (!childAnchor) {
@@ -1244,6 +1265,12 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       document.head.appendChild(nativeStyle);
     }
     nativeStyle.textContent = `
+        .agy-composer-footer:has(> div:first-child > [data-agy-metrics-row]) {
+          position: relative; padding-top: 26px !important; height: auto !important;
+        }
+        .agy-composer-footer > div:first-child:has(> [data-agy-metrics-row]) {
+          position: static !important; overflow: visible !important;
+        }
         .agy-composer-footer button[data-deck-model-bubble="bubble"] {
           position: relative; width: 22px !important; min-width: 22px !important; max-width: 22px !important;
           overflow: hidden; padding: 0 !important; font-size: 0 !important; border-radius: 999px;
@@ -1965,7 +1992,14 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       root._renderUpdateCopy();
     }
   }
+  const metricsRow = root.querySelector('.dk-vscode-row');
   if (!childAnchor) {
+    if (metricsRow) {
+      const visible = Array.from(metricsRow.children).some(el => !el.hidden);
+      metricsRow.style.display = visible ? 'flex' : 'none';
+      metricsRow.hidden = !visible;
+      host.toggleAttribute('data-agy-metrics-row', visible);
+    }
     const anyVisible = Array.from(root.children).some(el => el.tagName !== 'STYLE' && !el.hidden);
     host.hidden = !anyVisible;
     host.style.display = host.hidden ? 'none' : 'contents';
@@ -2197,6 +2231,30 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     const footer = footerLeft.parentElement;
     if (!footer || footer.getBoundingClientRect().width <= 0) return;
     root._modelPicker?.setBubble(true);
+    if (metricsRow) {
+      // The picker still shares its own row with the native add, voice and send controls.
+      const picker = root.querySelector('[data-el="modelPicker"]');
+      const caption = picker?.querySelector('.dk-mp-text');
+      if (caption) {
+        const prefix = caption.querySelector('.dk-mp-prefix');
+        if (prefix) prefix.hidden = false;
+        picker.removeAttribute('data-compact-effort');
+        if (caption.scrollWidth > caption.clientWidth) {
+          if (prefix) prefix.hidden = true;
+          if (caption.scrollWidth > caption.clientWidth) picker.setAttribute('data-compact-effort', '');
+          picker.title = caption.textContent.trim();
+        } else picker.removeAttribute('title');
+      }
+      const steps = ['dk-hide-cache-hit', 'dk-hide-speed', 'dk-hide-usage', 'dk-hide-error-label',
+        'dk-hide-update-label', root.dataset.preferWkOnly === '1' ? 'dk-hide-5h' : 'dk-hide-wk',
+        'dk-hide-qval', 'dk-hide-cval'];
+      root.classList.remove(...steps, 'dk-hide-5h', 'dk-hide-wk');
+      for (const cls of steps) {
+        if (metricsRow.scrollWidth <= metricsRow.clientWidth + 1) break;
+        root.classList.add(cls);
+      }
+      return;
+    }
     const visible = el => {
       const style = getComputedStyle(el);
       const rect = el.getBoundingClientRect();
@@ -2248,6 +2306,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
 
     const compactCls = root.dataset.preferWkOnly === '1' ? 'dk-hide-5h' : 'dk-hide-wk';
     const modeClasses = ['dk-hide-speed', 'dk-hide-usage', 'dk-hide-wk', 'dk-hide-5h', 'dk-hide-qval', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-ctx', 'dk-hide-all'];
+    const terse = [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'];
     const modes = [
       { classes: [], compress: '' },
       ...(showPillCacheHit ? [{ classes: [], compress: '' }] : []),
@@ -2259,9 +2318,9 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       ...((alerts.visible || updateCapsuleVisible) ? [{ classes: ['dk-hide-usage', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' }] : []),
       { classes: [compactCls, 'dk-hide-usage', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' },
       { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label'], compress: '' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: '' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: 'soft' },
-      { classes: [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'], compress: 'hard' },
+      { classes: terse, compress: '' },
+      { classes: terse, compress: 'soft' },
+      { classes: terse, compress: 'hard' },
       { classes: ['dk-hide-usage', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label'], compress: 'hard' },
       ...((alerts.visible || updateCapsuleVisible) ? [{ classes: ['dk-hide-usage', 'dk-hide-ctx', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label'], compress: 'hard' }] : []),
       { classes: ['dk-hide-all'], compress: '' },
@@ -2607,6 +2666,8 @@ export async function readComposerQuota(footer) {
     const candidates = [props?.value, props];
     for (let dep = f.dependencies?.firstContext; dep; dep = dep.next) candidates.push(dep.memoizedValue);
     client = candidates.find(v => typeof v?.retrieveUserQuotaSummary === 'function');
+    // The VS Code sidebar now provides quota access through the shared core.
+    client ??= candidates.find(v => typeof v?.core?.cloudCodeService?.retrieveUserQuotaSummary === 'function')?.core.cloudCodeService;
   }
   if (!client) return null;
   let timer;
@@ -2633,7 +2694,7 @@ export async function readComposerQuota(footer) {
 
 // Installed once in each renderer. Clocks/layout keep updating without a CDP
 // payload, and navigation clears old data before the next server snapshot.
-function installRuntime(owner, hash) {
+function installRuntime(owner, hash, vscodeSidebar) {
   const previous = globalThis.__agyCapsuleDeck;
   if (previous?.owner > owner) return 'superseded';
   previous?.dispose();
@@ -2651,7 +2712,11 @@ function installRuntime(owner, hash) {
   let disposed = false;
   let manualQuotaRefreshSeq = 0;
   let activeQuotaEntry = null;
-  const isPageActive = () => !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+  let hostWindowFocused = false;
+  // In VS Code, clicking the editor or dragging the sidebar sash moves focus
+  // out of the iframe without putting its window in the background.
+  const isPageActive = () => !document.hidden && (vscodeSidebar ? hostWindowFocused :
+    typeof document.hasFocus !== 'function' || document.hasFocus());
   const composerQuotaScheduler = createQuotaScheduler({
     initialActive: false,
     fetcher: async () => {
@@ -2726,7 +2791,7 @@ function installRuntime(owner, hash) {
     let primaryEntry = null;
     for (const item of detected) {
       const domId = conversationIdOf(item.view);
-      const conversationId = domId || (item.primary && item.hasView ? pathId : '');
+      const conversationId = domId || (!vscodeSidebar && item.primary && item.hasView ? pathId : '');
       let entry = mainHosts.get(item.footer);
       if (!entry) {
         let observer = null;
@@ -2810,7 +2875,7 @@ function installRuntime(owner, hash) {
         pageMount(toView({ ...(entry.data.useComposerQuota ? { ...entry.data, quotaGroups: sample?.groups ?? [],
           quotaStaleAt: sample?.stale && sample.at > 0 ? sample.at : null, quotaPaused: paused,
           hideQuota: !paused && !sample?.groups.length } : entry.data), usageData: usageCapsuleState.data, updateState: updateCapsuleState.state }),
-          null, { footer: entry.footer, primary: entry.primary });
+          null, { footer: entry.footer, primary: entry.primary, vscodeSidebar });
         window.__agyCapsuleCleanup = cleanupAllMain;
       }
     }
@@ -2858,13 +2923,28 @@ function installRuntime(owner, hash) {
     } catch {}
     return { modelConversationId, modelFamilies, contextEstimate };
   };
+  // VS Code retains Google's webview when the user opens our own stats view.
+  // Its one structurally identified composer can still supply the exact
+  // conversation; do not render into it or choose among hidden composers.
+  const readHiddenMain = () => {
+    if (!vscodeSidebar) return null;
+    const entries = findMainFooters(true);
+    if (entries.length !== 1) return null;
+    const entry = entries[0], conversationId = conversationIdOf(entry.view);
+    return conversationId ? { ...entry, conversationId } : null;
+  };
   const timer = setInterval(() => sync(true), 1000);
   const api = {
     owner, hash,
     readState(caller, opts) {
       if (caller < owner) return 'superseded';
       if (typeof opts?.sideChat === 'boolean') sideChatEnabled = opts.sideChat;
+      if (vscodeSidebar && typeof opts?.hostWindowFocused === 'boolean') {
+        hostWindowFocused = opts.hostWindowFocused;
+        syncPageActivity();
+      }
       const { primaryEntry, panes, ids, sideIds, hasKnownChildAnchor } = sync();
+      const hiddenMain = primaryEntry ? null : readHiddenMain();
       const paneStates = panes.map(entry => ({
         key: entry.key,
         primary: entry.primary,
@@ -2875,7 +2955,7 @@ function installRuntime(owner, hash) {
       }));
       const primaryMeta = primaryEntry
         ? (paneStates.find(item => item.key === primaryEntry.key) || { modelConversationId: null, modelFamilies: null, contextEstimate: null })
-        : { modelConversationId: null, modelFamilies: null, contextEstimate: null };
+        : hiddenMain ? readPaneMeta(hiddenMain) : { modelConversationId: null, modelFamilies: null, contextEstimate: null };
       let effortSync = null;
       try { effortSync = effortEffects().readPendingPatch(); } catch {}
       let bubbleColorSync = null;
@@ -2897,7 +2977,7 @@ function installRuntime(owner, hash) {
         updateAction: pendingUpdateAction ? { rev: pendingUpdateActionRev, action: pendingUpdateAction } : null,
         contextEstimate: primaryMeta.contextEstimate,
         ...(opts?.includeQuota && { quotaSnapshot: quotas.read() }),
-        conversationId: primaryEntry?.conversationId || '',
+        conversationId: primaryEntry?.conversationId || hiddenMain?.conversationId || '',
         loadedMain: !!primaryEntry?.data,
         panes: paneStates,
         hasKnownChildAnchor, subagentIds: [...ids], sideIds, loadedSubagentIds: [...children.keys()] };
@@ -2976,6 +3056,9 @@ function installRuntime(owner, hash) {
       if (caller !== owner || disposed || path !== location.pathname || !convId) return false;
       const { panes } = sync();
       const matching = panes.filter(entry => entry.conversationId === convId);
+      if (!panes.length && readHiddenMain()?.conversationId === convId) {
+        try { return readCloudTrajectory(convId); } catch { return null; }
+      }
       if (!matching.length) return false;
       if (!matching.some(entry => entry.view && conversationIdOf(entry.view) === convId)) return null;
       try { return readCloudTrajectory(convId); } catch { return null; }
@@ -3036,12 +3119,12 @@ function installRuntime(owner, hash) {
   return true;
 }
 
-export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling) {
+export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling, vscodeSidebar = false) {
   const functions = [toView, resetHeader, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
   const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
-  const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
-  const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)});})()`;
+  const hash = createHash('sha256').update(source).update(String(vscodeSidebar)).digest('hex').slice(0, 16);
+  const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)},${Boolean(vscodeSidebar)});})()`;
   return { code, hash };
 }
 
@@ -3133,7 +3216,7 @@ function readCdpPorts(portFile) {
 
 export function startDeckInjector(inspect, options = {}) {
   const owner = options.instanceTs ?? INSTANCE_TS;
-  const bundle = buildRuntimeBundle(owner, options.readBillingMode);
+  const bundle = buildRuntimeBundle(owner, options.readBillingMode, options.vscodeSidebar);
   const sockets = new Map();
   let cachedPages = [];
   let lastListAt = 0;
@@ -3144,6 +3227,7 @@ export function startDeckInjector(inspect, options = {}) {
   let cdpState = 'unknown';
   let availableModels = new Map();
   let availableEstimates = new Map();
+  let currentConversation = '';
   let discovery = 'unknown', noAnchorSince = null, failedRounds = 0;
   const now = options.now || Date.now;
   const composerOrigin = options.composerOrigin ?? createComposerOriginResolver(options.productRoots, options.env, now);
@@ -3301,6 +3385,7 @@ export function startDeckInjector(inspect, options = {}) {
     busy = true;
     const nextModels = new Map();
     const nextEstimates = new Map();
+    let nextConversation = '';
     try {
       const list = await pages();
       let noAnchor = 0, failed = 0, mounted = false, anyPageActive = false;
@@ -3311,7 +3396,11 @@ export function startDeckInjector(inspect, options = {}) {
           const entry = sockets.get(target.id) || await connect(target);
           const context = entry.context;
           const run = expression => evaluate(entry, context, expression);
-          const readOpts = JSON.stringify({ sideChat: options.sideChatEnabled?.() === true, ...(options.onQuota && {includeQuota: true}) });
+          const readOpts = JSON.stringify({
+            sideChat: options.sideChatEnabled?.() === true,
+            ...(options.onQuota && { includeQuota: true }),
+            ...(options.vscodeSidebar && { hostWindowFocused: options.isHostWindowFocused?.() === true }),
+          });
           let state = await run(`globalThis.__agyCapsuleDeck?.readState(${owner},${readOpts})??null`);
           if (state === undefined || stopped) { failed++; continue; }
           if (state === 'superseded') return await supersede();
@@ -3338,7 +3427,7 @@ export function startDeckInjector(inspect, options = {}) {
           if (options.onMounted && state.hasFooter && state.loadedMain && !mounted) {
             mounted = await run(`!!document.getElementById('agy-capsule-host')?.shadowRoot?.querySelector('[data-el="grpCtx"] button')?.getClientRects().length`) === true;
           }
-          if (state.quotaSnapshot && state.hasFooter) windowQuota = state.quotaSnapshot;
+          if (state.quotaSnapshot && (state.hasFooter || (options.vscodeSidebar && state.conversationId))) windowQuota = state.quotaSnapshot;
           if (state.effortSync?.patch && typeof state.effortSync.patch === 'object') {
             try { options.onEffortSettingsPatch?.(state.effortSync.patch); } catch {}
             const acked = await run(`globalThis.__agyCapsuleDeck?.ackEffortSync(${owner},${Number(state.effortSync.rev) || 0})??false`);
@@ -3366,7 +3455,19 @@ export function startDeckInjector(inspect, options = {}) {
                     loaded: state.loadedMain, modelConversationId: state.modelConversationId,
                     modelFamilies: state.modelFamilies, contextEstimate: state.contextEstimate }]
                 : []);
-          if (!panes.length && !childIds.length) { noAnchor++; continue; }
+          if (!panes.length && options.vscodeSidebar && list.length === 1 && isConversationId(state.conversationId)) {
+            const id = state.conversationId;
+            if (options.needsCloudTelemetry?.(id)) {
+              const cloud = await run(`globalThis.__agyCapsuleDeck?.readCloudTelemetry(${owner},${JSON.stringify(state.path)},${JSON.stringify(id)})`);
+              if (cloud === 'superseded') return await supersede();
+              if (stopped || entry.closed || context !== entry.context || cloud === false) continue;
+              if (cloud === null || cloud?.conversationId === id) options.onCloudTelemetry?.(id, cloud);
+            }
+            nextConversation = id;
+            if (state.modelConversationId === id && Array.isArray(state.modelFamilies)) nextModels.set(id, state.modelFamilies);
+            if (state.contextEstimate) nextEstimates.set(id, state.contextEstimate);
+          }
+          if (!panes.length && !childIds.length) { if (!nextConversation) noAnchor++; continue; }
           const panePayloads = entry.lastPanePayloads ??= new Map();
           const paneKeys = new Set(panes.map(pane => pane.key ?? '__single__'));
           for (const key of panePayloads.keys()) if (!paneKeys.has(key)) panePayloads.delete(key);
@@ -3505,7 +3606,10 @@ export function startDeckInjector(inspect, options = {}) {
             // A child tab can close while its DB is being read. Its stale
             // response is rejected without counting as an injector failure.
           }
-          if (!panes.length && !hasChild) noAnchor++;
+          if (!panes.length && !hasChild && !nextConversation) noAnchor++;
+          const primary = panes.find(pane => pane.primary === true);
+          if (list.length === 1 && !pageFailed && primary && isConversationId(primary.conversationId) &&
+            !entry.closed && context === entry.context) nextConversation = primary.conversationId;
           if (pageFailed) failed++;
           lastErr = '';
         } catch (error) {
@@ -3527,6 +3631,7 @@ export function startDeckInjector(inspect, options = {}) {
       options.onActivityState?.(anyPageActive);
     } finally {
       if (!stopped) {
+        currentConversation = nextConversation;
         availableModels = nextModels;
         availableEstimates = nextEstimates;
       }
@@ -3536,5 +3641,6 @@ export function startDeckInjector(inspect, options = {}) {
   const timer = setInterval(tick, INTERVAL_MS);
   console.log('[deck] injector started, port file:', options.portFile || PORT_FILE);
   return { tick, stop, openConversation, status: () => cdpState, models: conversationId => availableModels.get(conversationId) ?? [],
+    currentConversation: () => stopped ? '' : currentConversation,
     contextEstimate: conversationId => availableEstimates.get(conversationId) ?? null };
 }

@@ -3159,7 +3159,11 @@ function readDaemonHub(root, httpPort) {
 
 export function createComposerOriginResolver(productRoots = [], env = process.env, now = Date.now) {
   let session;
-  return async function composerOrigin() {
+  // Antigravity 2.40+ serves the composer from the LS HTTP port instead of the
+  // HTTPS one. Both belong to the same verified hub session.
+  composerOrigin.alternates = () => session?.verified ? [session.httpOrigin] : [];
+  return composerOrigin;
+  async function composerOrigin() {
     const address = env.ANTIGRAVITY_LS_ADDRESS, token = env.ANTIGRAVITY_CSRF_TOKEN;
     const match = /^(127\.0\.0\.1|localhost):([1-9]\d{0,4})$/.exec(address || '');
     if (!match || +match[2] > 65535 || !token) { session = null; return null; }
@@ -3169,7 +3173,7 @@ export function createComposerOriginResolver(productRoots = [], env = process.en
       if (!hub) continue;
       const origin = new URL('https://127.0.0.1:' + hub.httpsPort).origin;
       if (!session || session.address !== address || session.token !== token || session.origin !== origin || session.pid !== hub.pid) {
-        session = { address, token, origin, pid: hub.pid, verified: false, retryAt: 0, delay: 4000 };
+        session = { address, token, origin, httpOrigin: new URL('http://127.0.0.1:' + httpPort).origin, pid: hub.pid, verified: false, retryAt: 0, delay: 4000 };
       }
       if (session.verified) return origin;
       if (now() < session.retryAt) return null;
@@ -3189,7 +3193,7 @@ export function createComposerOriginResolver(productRoots = [], env = process.en
     }
     session = null;
     return null;
-  };
+  }
 }
 
 // Native/explicit port files still work. SSH bridges publish one record per
@@ -3313,10 +3317,11 @@ export function startDeckInjector(inspect, options = {}) {
       const reachable = results.filter(result => result.status === 'fulfilled').map(result => result.value);
       if (!reachable.length) throw results[0].reason;
       const origin = await composerOrigin();
+      const allowed = origin ? [origin, ...(composerOrigin.alternates?.() || [])] : [];
       cachedPages = [];
       for (const { targets, wsOrigin } of reachable) {
         let matched = targets.filter(t => {
-          if (!origin || (options.isComposerTarget ? !options.isComposerTarget(t) : t?.type !== 'page') || typeof t.id !== 'string' || !t.id || !URL.canParse(t.url) || new URL(t.url).origin !== origin || !URL.canParse(t.webSocketDebuggerUrl)) return false;
+          if (!origin || (options.isComposerTarget ? !options.isComposerTarget(t) : t?.type !== 'page') || typeof t.id !== 'string' || !t.id || !URL.canParse(t.url) || !allowed.includes(new URL(t.url).origin) || !URL.canParse(t.webSocketDebuggerUrl)) return false;
           const ws = new URL(t.webSocketDebuggerUrl);
           return ws.origin === wsOrigin && ws.pathname === '/devtools/page/' + t.id && !ws.username && !ws.password && !ws.search && !ws.hash;
         });
@@ -3328,7 +3333,7 @@ export function startDeckInjector(inspect, options = {}) {
       if (!origin) logOnce('composer origin not verified for this host session; footer paused');
       const targetsById = new Map(cachedPages.map(t => [t.id, t]));
       for (const [id, entry] of sockets) {
-        if (targetsById.get(id)?.webSocketDebuggerUrl !== entry.debuggerUrl || entry.origin !== origin) retire(entry, id);
+        if (targetsById.get(id)?.webSocketDebuggerUrl !== entry.debuggerUrl || !allowed.includes(entry.origin)) retire(entry, id);
       }
       return cachedPages;
     } catch (error) { discovery = 'unreachable'; logOnce('CDP list failed: ' + error.message); return []; }

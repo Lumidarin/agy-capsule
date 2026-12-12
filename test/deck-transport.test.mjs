@@ -25,6 +25,8 @@ test('composer discovery verifies the sidecar credential with the local LS, cach
   accepted = true; now += 7999; assert.equal(await resolve(), null); assert.equal(calls, 2);
   now++; assert.equal(await resolve(), 'https://127.0.0.1:5351');
   now += 60000; assert.equal(await resolve(), 'https://127.0.0.1:5351'); assert.equal(calls, 3);
+  // Antigravity 2.40+ serves the composer from the verified LS HTTP port.
+  assert.deepEqual(resolve.alternates(), ['http://127.0.0.1:' + env.ANTIGRAVITY_LS_ADDRESS.split(':')[1]]);
   env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:5352'; accepted = false;
   assert.equal(await resolve(), null); assert.equal(calls, 4);
   env.ANTIGRAVITY_LS_ADDRESS = 'example.invalid:5352';

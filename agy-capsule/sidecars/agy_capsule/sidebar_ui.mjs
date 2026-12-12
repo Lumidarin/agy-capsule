@@ -6,7 +6,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 186;
+export const PANEL_VERSION = 187;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -1663,6 +1663,24 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ])}
     ${renderCheckCard({ id: 'setting-hide-unavailable-quota', key: 'hideUnavailableQuota', checked: DEFAULT_SETTINGS.hideUnavailableQuota })}
     ${renderCheckCard({ id: 'setting-highlight-active-model', key: 'highlightActiveModel', checked: false })}
+    ${!ide ? `<div class="setting-card metric-setting" data-setting-card="showGeminiResets" data-checked="${DEFAULT_SETTINGS.showGeminiResets}">
+      <div class="setting-head setting-pair-head">
+        <div class="setting-pair-item">
+          <label class="setting-check">
+            <input id="setting-gemini-resets" name="showGeminiResets" type="checkbox" aria-describedby="help-setting-gemini-resets" />
+            <span data-i18n="showGeminiResets"></span>
+          </label>
+        </div>
+        <div class="setting-pair-item" data-setting-card="showGeminiResetsSource" data-checked="${DEFAULT_SETTINGS.showGeminiResetsSource}">
+          <label class="setting-sub-check">
+            <input id="setting-gemini-resets-source" name="showGeminiResetsSource" type="checkbox"${DEFAULT_SETTINGS.showGeminiResetsSource ? ' checked' : ''} />
+            <span data-i18n="showGeminiResetsSource"></span>
+          </label>
+        </div>
+        <span class="setting-help-dot" aria-hidden="true">?</span>
+      </div>
+      <div class="metric-help" id="help-setting-gemini-resets" role="tooltip" data-i18n="showGeminiResetsTip"></div>
+    </div>` : ''}
     ${!ide ? renderCheckCard({ id: 'setting-export-quota-json', key: 'exportQuotaJson', tip: 'exportQuotaJsonTip', checked: DEFAULT_SETTINGS.exportQuotaJson }) : ''}
 
     ${renderScopeHeader('usage', 'usageSection', 'showUsageCapsule', 'showUsageSidebar')}
@@ -3236,6 +3254,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       for (const k of ['showCacheHitInFooter', 'showSpeed']) setDim(k, !sessCap);
       for (const k of ['cacheIndicator', 'showCacheWarnings', 'showContextWarnings', 'showCompactionCount', 'showContextBreakdown', 'showRequestMetrics', 'showTurnMetrics', 'showConversationUsage']) setDim(k, sessBothOff);
       const quotaBothOff = prefs.showQuotaCapsule === false && prefs.showQuotaSidebar === false;
+      setDim('showGeminiResets', prefs.showQuotaCapsule === false);
       for (const k of ['quotaIndicator', 'resetFormat', 'hideUnavailableQuota', 'highlightActiveModel']) setDim(k, quotaBothOff);
       const usageCap = prefs.showUsageCapsule === true;
       const usageSide = prefs.showUsageSidebar === true;

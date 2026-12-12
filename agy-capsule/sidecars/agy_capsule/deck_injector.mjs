@@ -18,6 +18,7 @@ import { INPUT_PET_CSS, PET_SPRITE_SVG, createInputPetRuntime } from './input_pe
 import { createUpstreamEffort } from './effort_upstream.mjs';
 import { readCloudTrajectory } from './cloud_telemetry.mjs';
 import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
+import { resetHeader } from './gemini_resets.mjs';
 import { createPresentation, getPresentationScript } from './ui.mjs';
 import { createUsagePresentation } from './usage_ui.mjs';
 
@@ -862,6 +863,23 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip[data-language^="zh"][data-quota-indicator="bar"] .dk-quota-pop > .dk-panel-content {
           grid-template-columns: minmax(42px, max-content) max-content minmax(48px, 1fr) minmax(0, max-content);
         }
+        #deck-metrics-strip .dk-reset-news {
+          grid-column: 1 / -1;
+          /* Let the quota rows alone size the popover. */
+          contain: inline-size;
+          min-width: 0;
+          overflow-wrap: anywhere;
+          text-align: left;
+          white-space: normal;
+          font-size: 12px;
+          line-height: 1.5;
+          padding-bottom: 6px;
+          margin-bottom: 6px;
+          border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+        }
+        #deck-metrics-strip .dk-reset-news a { color: var(--link, #508cde); text-decoration: none; cursor: pointer; }
+        #deck-metrics-strip .dk-reset-news a:hover { text-decoration: underline; }
+        #deck-metrics-strip .dk-reset-news .dk-reset-source { color: inherit; font-size: 11px; }
         #deck-metrics-strip .dk-q-group,
         #deck-metrics-strip .dk-q-row {
           grid-column: 1 / -1;
@@ -2471,6 +2489,11 @@ function toView(d) {
   const quotaSummaryGroups = quotaGroups.map(({ title, rawName, modelsInGroup, q5h, qWk }) => ({ title, rawName, modelsInGroup, q5h, qWk }));
   const useBar = appearance(d.prefs).quotaIndicator === 'bar';
   let quotaHtml = '<div class="dk-panel-content">';
+  if (d.prefs?.showGeminiResets && quotaGroups.length) {
+    const lang = ['en', 'zh-CN', 'zh-TW'].includes(d.prefs.language) ? d.prefs.language :
+      globalThis.__agyCapsulePresentation?.systemLocale(d.prefs) || 'en';
+    quotaHtml += resetHeader(d.geminiResets, lang, escapeHtml, Date.now(), d.prefs.showGeminiResetsSource);
+  }
   const staleNote = quotaStaleNote(d.quotaStaleAt, d.prefs, d.quotaPaused === true);
   if (staleNote) quotaHtml += '<small>' + escapeHtml(staleNote) + '</small>';
   for (const g of quotaGroups) {
@@ -2859,6 +2882,8 @@ function installRuntime(owner, hash) {
       try { bubbleColorSync = bubbleColors.readPendingPatches(); } catch {}
       return { owner, hash, path: location.pathname, hasFooter: !!primaryEntry,
         pageActive: isPageActive(),
+        quotaVisible: panes.some(p => p.footer?.querySelector(':scope > [data-agy-capsule-main]')?.shadowRoot
+          ?.querySelector('[data-el="grpQuota"] .dk-pill[aria-expanded="true"]')),
         manualQuotaRefreshSeq,
         modelConversationId: primaryMeta.modelConversationId,
         modelFamilies: primaryMeta.modelFamilies,
@@ -3012,7 +3037,7 @@ function installRuntime(owner, hash) {
 }
 
 export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling) {
-  const functions = [toView, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
+  const functions = [toView, resetHeader, createUsagePresentation, findMainFooters, findFooterLeft, conversationIdOf, readCompactionEstimate, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
   const effortBar = `const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
@@ -3302,6 +3327,7 @@ export function startDeckInjector(inspect, options = {}) {
           if (state === 'superseded') return await supersede();
           if (state?.owner !== owner || !state.path) { failed++; continue; }
           if (state.pageActive === true) anyPageActive = true;
+          if (state.pageActive && state.hasFooter) options.onResetActivity?.(state.quotaVisible);
           const refreshSeq = Number(state.manualQuotaRefreshSeq) || 0;
           if (refreshSeq > (entry.lastManualQuotaRefreshSeq || 0)) {
             entry.lastManualQuotaRefreshSeq = refreshSeq;

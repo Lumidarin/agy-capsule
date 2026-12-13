@@ -63,9 +63,9 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 
 ☑ **隐藏不存在的配额窗口**：若宿主未返回某个额度池的 5 小时或每周额度，则隐藏该窗口；实测剩余 0% 仍会显示。
 
-☑ **显示 Gemini 重置动态**：在额度面板查看 [Gemini Resets](https://gemini-resets.com/zh-CN?ref=gh-agy-capsule) 的重置迹象、预告和公告，可打开原帖。感谢 [@legitimate-apps](https://github.com/Lumidarin/agy-capsule/issues/46) 的建议。
+☑ **显示 Gemini 重置动态**：在额度面板查看 [Gemini Resets](https://gemini-resets.com/zh-CN?ref=gh-agy-capsule) 的重置迹象、预告和公告，可打开原帖。
 
-☑ **导出配额 JSON 供外部工具使用**：刷新成功后将各额度池的用量和重置时间写入用户目录下的 `.gemini/config/agy-capsule/quota-export.json`，供外部工具读取。感谢 [@ffainy](https://github.com/Lumidarin/agy-capsule/issues/36) 的建议。
+☑ **导出配额 JSON 供外部工具使用**：刷新成功后将各额度池的用量和重置时间写入用户目录下的 `.gemini/config/agy-capsule/quota-export.json`，供外部工具读取。
 
 ## 报错与首字等待提醒
 
@@ -308,6 +308,7 @@ node --test "test/*.test.mjs"
 9. **感谢 @ffainy ([Issue #36](https://github.com/Lumidarin/agy-capsule/issues/36))**：为第三方桌面 HUD 导出配额 JSON 的建议。
 10. **感谢 @kj1534 ([PR #42](https://github.com/Lumidarin/agy-capsule/pull/42))**：修复用户目录或插件父目录含目录链接时的一键更新问题。
 11. **感谢 @ebrong ([PR #43](https://github.com/Lumidarin/agy-capsule/pull/43))**：为更新胶囊增加独立开关。
+12. **感谢 @legitimate-apps ([Issue #46](https://github.com/Lumidarin/agy-capsule/issues/46))**：在额度面板显示 Gemini 重置动态的建议。
 
 ### 第三方项目
 

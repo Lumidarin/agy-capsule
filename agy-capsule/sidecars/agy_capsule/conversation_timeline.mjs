@@ -8,9 +8,10 @@ export const TIMELINE_CSS = `
   align-items: flex-end;
   padding: 8px 6px 8px 8px;
   box-sizing: border-box;
+  border-radius: 10px;
   pointer-events: auto;
   opacity: 0.18;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
   overflow: hidden !important;
   scrollbar-width: none !important;
   color: var(--foreground, var(--vscode-editor-foreground, #9ca3af));
@@ -23,6 +24,42 @@ export const TIMELINE_CSS = `
 .agy-tl-rail:hover,
 .agy-tl-rail:focus-within {
   opacity: 1;
+}
+.agy-tl-rail[data-compact="true"] {
+  width: 20px;
+  padding: 8px 3px 8px 4px;
+  opacity: 0.14;
+  border-radius: 10px 0 0 10px;
+  border: 1px solid transparent;
+  border-right: none;
+}
+.agy-tl-rail[data-compact="true"]:hover,
+.agy-tl-rail[data-compact="true"]:focus-within {
+  opacity: 1;
+  background: var(--agy-panel-bg, var(--card, var(--vscode-editorWidget-background, rgba(24, 24, 28, 0.88))));
+  border-color: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow: -4px 4px 16px rgba(0, 0, 0, 0.16);
+  backdrop-filter: var(--agy-panel-blur, blur(8px));
+  -webkit-backdrop-filter: var(--agy-panel-blur, blur(8px));
+}
+.agy-tl-rail[data-compact="true"] .agy-tl-item {
+  width: 14px;
+}
+.agy-tl-rail[data-compact="true"] .agy-tl-bar {
+  width: 5px;
+  opacity: 0.45;
+}
+.agy-tl-rail[data-compact="true"] .agy-tl-item[data-active="true"] .agy-tl-bar {
+  opacity: 0.9;
+  transform: scaleX(1.35);
+}
+.agy-tl-rail[data-compact="true"]:hover .agy-tl-bar,
+.agy-tl-rail[data-compact="true"]:focus-within .agy-tl-bar {
+  width: 8px;
+}
+.agy-tl-rail[data-compact="true"] .agy-tl-item:hover .agy-tl-bar,
+.agy-tl-rail[data-compact="true"] .agy-tl-item:focus-visible .agy-tl-bar {
+  transform: scaleX(1.65);
 }
 .agy-tl-list {
   display: flex;
@@ -139,6 +176,9 @@ export function createTimelineRuntime(cssText) {
   let resizeObserver = null;
   let rafId = 0;
   let posRafId = 0;
+  let tipTimer = 0;
+  const TIP_SHOW_DELAY_MS = 90;
+  const COMPACT_GUTTER_THRESHOLD = 36;
 
   const pad2 = n => (n < 10 ? '0' + n : String(n));
 
@@ -225,11 +265,29 @@ export function createTimelineRuntime(cssText) {
     }
   };
 
+  const clearTipTimer = () => {
+    if (tipTimer && typeof clearTimeout === 'function') clearTimeout(tipTimer);
+    tipTimer = 0;
+  };
+
   const hideTip = () => {
+    clearTipTimer();
     clearNeighbors(hoveredPane);
     hoveredItem = null;
     hoveredPane = null;
     if (tipEl) tipEl.removeAttribute('data-open');
+  };
+
+  const scheduleShowTip = (pane, item) => {
+    clearTipTimer();
+    if (tipEl?.getAttribute('data-open') === 'true' || typeof setTimeout !== 'function') {
+      showTip(pane, item);
+      return;
+    }
+    tipTimer = setTimeout(() => {
+      tipTimer = 0;
+      showTip(pane, item);
+    }, TIP_SHOW_DELAY_MS);
   };
 
   const showTip = (pane, item) => {
@@ -311,7 +369,9 @@ export function createTimelineRuntime(cssText) {
       return;
     }
     const availTop = Math.max(8, Math.round(r.top + 52));
-    const composerTop = view.querySelector('[data-testid="agent-input-box"]')?.getBoundingClientRect?.().top;
+    const composerEl = view.querySelector('[data-testid="agent-input-box"]');
+    const composerRect = composerEl?.getBoundingClientRect?.();
+    const composerTop = composerRect?.top;
     const availBottom = Math.min(
       innerHeight - 8,
       Math.round(Number.isFinite(composerTop) && composerTop > availTop + 72 ? composerTop - 12 : r.bottom - 110),
@@ -319,10 +379,32 @@ export function createTimelineRuntime(cssText) {
     const availHeight = Math.max(64, availBottom - availTop);
     const height = Math.max(64, Math.round(availHeight * 0.618));
     const top = Math.round(availTop + (availHeight - height) / 2);
+
+    const contentRect = (composerRect && Number.isFinite(composerRect.right) && composerRect.width > 0)
+      ? composerRect
+      : view.querySelector('[data-testid="user-message"]')?.getBoundingClientRect?.();
+    const hasContentRect = Boolean(
+      contentRect &&
+      Number.isFinite(contentRect.right) &&
+      contentRect.width > 0 &&
+      contentRect.right <= r.right + 4,
+    );
+    const gutter = hasContentRect ? Math.max(0, r.right - contentRect.right) : Infinity;
+    const compact = gutter < COMPACT_GUTTER_THRESHOLD;
+
     pane.railEl.style.display = 'flex';
     pane.railEl.style.top = `${top}px`;
     pane.railEl.style.height = `${height}px`;
-    pane.railEl.style.left = `${Math.round(r.right - 42)}px`;
+    if (compact) {
+      pane.railEl.setAttribute('data-compact', 'true');
+      pane.railEl.style.left = `${Math.round(r.right - 20)}px`;
+    } else {
+      pane.railEl.removeAttribute('data-compact');
+      const left = hasContentRect
+        ? Math.min(r.right - 34, Math.max(contentRect.right + 8, r.right - Math.min(gutter / 2 + 14, 42)))
+        : r.right - 42;
+      pane.railEl.style.left = `${Math.round(left)}px`;
+    }
   };
 
   const positionAllRails = () => {
@@ -577,7 +659,8 @@ export function createTimelineRuntime(cssText) {
           summary: desc.summary,
         };
         btn.setAttribute('aria-label', item.summary);
-        btn.addEventListener('mouseenter', () => showTip(pane, item));
+        btn.addEventListener('mouseenter', () => scheduleShowTip(pane, item));
+        btn.addEventListener('mouseleave', () => clearTipTimer());
         btn.addEventListener('focus', () => showTip(pane, item));
         btn.addEventListener('blur', () => {
           if (hoveredItem === item) hideTip();
@@ -712,6 +795,7 @@ export function createTimelineRuntime(cssText) {
   };
 
   const dispose = () => {
+    clearTipTimer();
     if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
     if (posRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(posRafId);
     if (syncTimer && typeof clearTimeout === 'function') clearTimeout(syncTimer);

@@ -152,3 +152,125 @@ test('timeline observer ignores streaming assistant nodes and syncs on user-mess
     globalThis.cancelAnimationFrame = prevCAF;
   }
 });
+
+test('timeline rail adapts to right gutter and enters compact mode on narrow viewports', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevInnerHeight = globalThis.innerHeight;
+  const prevInnerWidth = globalThis.innerWidth;
+  const prevRO = globalThis.ResizeObserver;
+  const prevIO = globalThis.IntersectionObserver;
+  const prevMO = globalThis.MutationObserver;
+
+  const makeMockNode = (tag) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      id: '',
+      textContent: '',
+      isConnected: true,
+      style: {
+        setProperty(k, v) { this[k] = v; },
+        removeProperty(k) { delete this[k]; },
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(child) {
+        if (child && child._isFrag) {
+          for (const c of child.children) children.push(c);
+        } else {
+          children.push(child);
+        }
+        return child;
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      dispatch(ev, payload = { preventDefault() {}, stopPropagation() {} }) {
+        for (const fn of listeners.get(ev) || []) fn(payload);
+      },
+      getBoundingClientRect: () => ({ top: 120, bottom: 130, left: 780, right: 800, width: 20, height: 10 }),
+      remove() { node.isConnected = false; },
+      children,
+    };
+    return node;
+  };
+
+  let viewRect = { top: 0, bottom: 800, left: 0, right: 1000, width: 1000, height: 800 };
+  let composerRect = { top: 700, bottom: 780, left: 120, right: 880, width: 760, height: 80 };
+
+  const userMsg = {
+    isConnected: true,
+    parentElement: { getAttribute: () => '' },
+    querySelector: () => ({ innerText: 'First question' }),
+    getBoundingClientRect: () => composerRect,
+  };
+  const view = {
+    isConnected: true,
+    getAttribute: (k) => (k === 'data-cascade-id' ? '11111111-1111-1111-1111-111111111111' : null),
+    checkVisibility: () => true,
+    getBoundingClientRect: () => viewRect,
+    querySelector: (sel) => (sel === '[data-testid="agent-input-box"]' ? { getBoundingClientRect: () => composerRect } : null),
+    querySelectorAll: (sel) => (sel === '[data-testid="user-message"]' ? [userMsg] : []),
+  };
+
+  const bodyChildren = [];
+  globalThis.innerHeight = 800;
+  globalThis.innerWidth = 1000;
+  globalThis.document = {
+    body: {
+      appendChild(n) { bodyChildren.push(n); return n; },
+    },
+    head: { appendChild() {} },
+    getElementById: () => null,
+    createElement: (tag) => makeMockNode(tag),
+    createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(c) { this.children.push(c); } }),
+    querySelectorAll: (sel) => (sel === '[data-testid="conversation-view"][data-cascade-id]' ? [view] : []),
+  };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  globalThis.ResizeObserver = undefined;
+  globalThis.IntersectionObserver = undefined;
+  globalThis.MutationObserver = undefined;
+
+  try {
+    const rt = createTimelineRuntime();
+    rt.applyServerTimeline('11111111-1111-1111-1111-111111111111', [{ idx: 0, createdAtMs: 0, summary: 'First question' }], true, '#3b82f6');
+    const rail = bodyChildren.find((n) => n.className === 'agy-tl-rail');
+    assert.ok(rail, 'timeline rail should be mounted');
+
+    // Wide viewport (gutter = 120px): keep default r.right - 42 without compact mode.
+    assert.equal(rail.hasAttribute('data-compact'), false);
+    assert.equal(rail.style.left, '958px');
+
+    // Medium viewport (gutter = 48px): stays non-compact and avoids overlapping composerRect.right.
+    viewRect = { top: 0, bottom: 800, left: 0, right: 800, width: 800, height: 800 };
+    composerRect = { top: 700, bottom: 780, left: 48, right: 752, width: 704, height: 80 };
+    rt.sync();
+    assert.equal(rail.hasAttribute('data-compact'), false);
+    const mediumLeft = Number.parseInt(rail.style.left, 10);
+    assert.ok(mediumLeft >= composerRect.right + 8 && mediumLeft <= viewRect.right - 34, `expected mediumLeft (${mediumLeft}) inside right gutter`);
+
+    // Narrow viewport (gutter = 16px < 36px): switch to compact edge-docked mode.
+    viewRect = { top: 0, bottom: 800, left: 0, right: 600, width: 600, height: 800 };
+    composerRect = { top: 700, bottom: 780, left: 16, right: 584, width: 568, height: 80 };
+    rt.sync();
+    assert.equal(rail.getAttribute('data-compact'), 'true');
+    assert.equal(rail.style.left, '580px');
+
+    rt.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.innerHeight = prevInnerHeight;
+    globalThis.innerWidth = prevInnerWidth;
+    globalThis.ResizeObserver = prevRO;
+    globalThis.IntersectionObserver = prevIO;
+    globalThis.MutationObserver = prevMO;
+  }
+});

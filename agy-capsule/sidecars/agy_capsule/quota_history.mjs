@@ -67,7 +67,7 @@ export function extractQuotaSample(groups, observedAtMs, { cloudPaygo = false } 
 }
 
 function emptyStore() {
-  return { version: QUOTA_HISTORY_VERSION, accounts: {} };
+  return { version: QUOTA_HISTORY_VERSION, accounts: {}, clearTokens: {} };
 }
 
 function validNum(n, min = 0, max = Infinity) {
@@ -143,7 +143,9 @@ function normalizeStore(raw) {
     }
     if (Object.keys(pools).length) accounts[acctKey] = { pools };
   }
-  return { version: QUOTA_HISTORY_VERSION, accounts };
+  const clearTokens = Object.fromEntries(Object.entries(raw.clearTokens || {})
+    .filter(([, token]) => typeof token === 'string' && /^[0-9a-f-]{36}$/.test(token)));
+  return { version: QUOTA_HISTORY_VERSION, accounts, clearTokens };
 }
 
 function dedupResets(resets, cutoffSec) {
@@ -188,6 +190,7 @@ function mergeWindowStates(a, b, cutoffSec) {
 
 export function mergeStores(base, incoming, nowSec) {
   const merged = emptyStore();
+  merged.clearTokens = { ...base?.clearTokens, ...incoming?.clearTokens };
   const acctKeys = new Set([...Object.keys(base?.accounts || {}), ...Object.keys(incoming?.accounts || {})]);
   for (const acctKey of acctKeys) {
     const poolsA = base?.accounts?.[acctKey]?.pools || {};
@@ -237,81 +240,47 @@ function statKey(filePath) {
 export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.now } = {}) {
   let store = null;
   let lastDiskKey = '';
-  let dirty = false;
   const dirtyAccounts = new Set();
   let lastFlushMs = 0;
 
-  function loadFromDisk() {
-    const key = statKey(filePath);
-    if (key === null) return store || emptyStore();
-    if (key === '') {
-      lastDiskKey = '';
-      return emptyStore();
-    }
-    if (store && key === lastDiskKey) return store;
-    try {
-      const parsed = normalizeStore(JSON.parse(readFileSync(filePath, 'utf8')));
-      lastDiskKey = key;
-      return parsed;
-    } catch {
-      return store || emptyStore();
-    }
-  }
-
-  function ensureStore() {
-    if (!store) store = loadFromDisk();
-    return store;
-  }
-
   function syncFromDisk(nowSec) {
     const key = statKey(filePath);
-    if (key === null) return ensureStore();
-    if (key === '') {
-      if (lastDiskKey !== '') {
-        // File disappeared on disk (e.g. cleared by another instance); drop cached state.
-        store = emptyStore();
-        lastDiskKey = '';
-        dirty = false;
-        dirtyAccounts.clear();
-      } else {
-        ensureStore();
-      }
-      return store;
+    if (key === null) return false;
+    if (store && key === lastDiskKey) return true;
+    let disk;
+    try {
+      disk = key === '' ? emptyStore() : normalizeStore(JSON.parse(readFileSync(filePath, 'utf8')));
+    } catch {
+      return false;
     }
-    if (store && key === lastDiskKey) return store;
-    const disk = loadFromDisk();
-    if (!dirty || !store) {
-      store = disk;
-    } else {
-      const dirtyOnly = emptyStore();
-      for (const acctKey of dirtyAccounts) {
-        if (store.accounts[acctKey]) dirtyOnly.accounts[acctKey] = store.accounts[acctKey];
+    if (key === '' && lastDiskKey !== '') dirtyAccounts.clear();
+    const dirtyOnly = emptyStore();
+    for (const acctKey of dirtyAccounts) {
+      // Clearing changes the token even when another window has since
+      // recorded again. Never merge an older copy of that account.
+      if (store?.clearTokens[acctKey] !== disk.clearTokens[acctKey]) {
+        dirtyAccounts.delete(acctKey);
+      } else if (store?.accounts[acctKey]) {
+        dirtyOnly.accounts[acctKey] = store.accounts[acctKey];
       }
-      store = mergeStores(disk, dirtyOnly, nowSec);
     }
-    return store;
+    store = dirtyAccounts.size ? mergeStores(disk, dirtyOnly, nowSec) : disk;
+    lastDiskKey = key;
+    return true;
   }
 
   function writeStore(nextStore) {
     let tmp;
     try {
-      const hasAccounts = Object.keys(nextStore.accounts || {}).length > 0;
-      if (!hasAccounts) {
-        try { unlinkSync(filePath); } catch (err) { if (err?.code !== 'ENOENT') return false; }
-        store = emptyStore();
-        lastDiskKey = '';
-        dirty = false;
-        dirtyAccounts.clear();
-        lastFlushMs = now();
-        return true;
-      }
       mkdirSync(dirname(filePath), { recursive: true });
-      tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+      tmp = filePath + '.' + process.pid + '.' + randomUUID() + '.tmp';
       writeFileSync(tmp, JSON.stringify(nextStore) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      const writtenKey = statKey(tmp);
+      // Refuse a write based on a snapshot that changed while preparing it.
+      if (!writtenKey || statKey(filePath) !== lastDiskKey) return false;
       renameSync(tmp, filePath);
       store = nextStore;
-      lastDiskKey = statKey(filePath) || '';
-      dirty = false;
+      lastDiskKey = writtenKey;
       dirtyAccounts.clear();
       lastFlushMs = now();
       return true;
@@ -323,28 +292,18 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
   }
 
   function flush() {
-    if (!store || !dirty) return true;
+    if (!dirtyAccounts.size) return true;
     const nowSec = Math.floor(now() / 1000);
-    const diskKey = statKey(filePath);
-    let target = store;
-    if (diskKey && diskKey !== lastDiskKey) {
-      const disk = loadFromDisk();
-      const dirtyOnly = emptyStore();
-      for (const acctKey of dirtyAccounts) {
-        if (store.accounts[acctKey]) dirtyOnly.accounts[acctKey] = store.accounts[acctKey];
-      }
-      target = mergeStores(disk, dirtyOnly, nowSec);
-    } else {
-      target = mergeStores(null, store, nowSec);
-    }
-    return writeStore(target);
+    if (!syncFromDisk(nowSec)) return false;
+    return !dirtyAccounts.size || writeStore(mergeStores(null, store, nowSec));
   }
 
   function record(groups, observedAtMs = now(), { accountId = 'default', cloudPaygo = false } = {}) {
     const sample = extractQuotaSample(groups, observedAtMs, { cloudPaygo });
     if (!sample) return false;
     const acctKey = accountId || 'default';
-    const current = syncFromDisk(sample.observedAtSec);
+    syncFromDisk(sample.observedAtSec);
+    const current = store ??= emptyStore();
     const acct = current.accounts[acctKey] ??= { pools: {} };
     let shouldFlush = lastFlushMs === 0 || (now() - lastFlushMs >= FLUSH_INTERVAL_MS);
 
@@ -391,7 +350,6 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
         }
       }
     }
-    dirty = true;
     dirtyAccounts.add(acctKey);
     if (shouldFlush) flush();
     return true;
@@ -401,7 +359,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     const acctKey = accountId || 'default';
     const nowSec = Math.floor(now() / 1000);
     syncFromDisk(nowSec);
-    const acct = store.accounts[acctKey];
+    const acct = store?.accounts[acctKey];
     const poolIds = new Set(Object.keys(acct?.pools || {}));
     const pools = [];
     for (const id of poolIds) {
@@ -434,17 +392,18 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
   function clear(accountId = 'default') {
     const acctKey = accountId || 'default';
     const nowSec = Math.floor(now() / 1000);
-    const next = mergeStores(null, syncFromDisk(nowSec), nowSec);
+    if (!syncFromDisk(nowSec)) return false;
+    const next = mergeStores(null, store, nowSec);
     delete next.accounts[acctKey];
-    dirtyAccounts.delete(acctKey);
+    // Keep the marker even when there are no samples left on disk.
+    next.clearTokens[acctKey] = randomUUID();
     return writeStore(next);
   }
 
   function releaseMemory() {
-    if (dirty) flush();
+    if (dirtyAccounts.size) flush();
     store = null;
     lastDiskKey = '';
-    dirty = false;
     dirtyAccounts.clear();
   }
 

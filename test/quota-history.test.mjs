@@ -132,10 +132,11 @@ test('createQuotaHistory buckets snapshots, merges concurrent writers, isolates 
     assert.equal(h2.read({ accountId: acctA }).pools.length, 0, 'reader cache drops cleared account when file stays for another account');
     assert.equal(h2.read({ accountId: acctB }).pools.length, 2);
     assert.equal(h1.clear(acctB), true);
-    assert.equal(existsSync(file), false, 'file removed once all accounts are cleared');
-    assert.equal(h2.read({ accountId: acctB }).pools.length, 0, 'reader cache drops cleared account after file removal');
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).accounts, {}, 'only clear markers remain after the last account is cleared');
+    assert.equal(h2.read({ accountId: acctB }).pools.length, 0, 'reader cache drops the last cleared account');
 
-    // Disk failure isolation
+    // Replace the storage file with a directory to force an I/O failure.
+    rmSync(file);
     mkdirSync(file);
     assert.equal(h1.record(makeGroups(0.5, 0.5), now, { accountId: acctA }), true);
     assert.equal(h1.flush(), false);
@@ -300,7 +301,8 @@ test('server records quota history incrementally only when enabled and exposes P
   assert.equal(cleared.ok, true);
   assert.equal(cleared.cleared, true);
   assert.equal(cleared.pools.length, 0);
-  assert.equal(existsSync(historyFile), false);
+  const afterClear = readFileSync(historyFile, 'utf8');
+  assert.deepEqual(JSON.parse(afterClear).accounts, {});
 
   // Turning off stops recording; warm re-enable after account identity is known records cached sample without new fetch
   settingsRoute({ showQuotaHistory: false });
@@ -308,7 +310,7 @@ test('server records quota history incrementally only when enabled and exposes P
   now += 180_000;
   groups = makeGroups(0.4, 0.7);
   await inspectConversation();
-  assert.equal(existsSync(historyFile), false);
+  assert.equal(readFileSync(historyFile, 'utf8'), afterClear, 'disabled feature does not write more samples');
   settingsRoute({ showQuotaHistory: true });
   assert.equal(quotaCalls, 3);
   assert.equal(existsSync(historyFile), true);
@@ -323,3 +325,36 @@ test('server records quota history incrementally only when enabled and exposes P
   assert.equal(failedClear.error, 'clear_failed');
   assert.equal(failedClear.pools.find(p => p.id === 'Gemini Models').windows['5h'].last.pct, 400);
 });
+
+for (const keepOther of [false, true]) {
+  test(`clear cannot be undone by a buffered writer (other account: ${keepOther})`, t => {
+    const dir = mkdtempSync(join(tmpdir(), 'agy-qh-buffered-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const filePath = join(dir, 'history.json');
+    let now = BASE_MS;
+    const open = () => createQuotaHistory({ filePath, now: () => now });
+    const a = open(), b = open(), c = open();
+    b.record(makeGroups(), now, { accountId: 'target' });
+    if (keepOther) a.record(makeGroups(), now, { accountId: 'other' });
+    c.record(makeGroups(), now, { accountId: 'target' });
+    now += 1000;
+    b.record(makeGroups(), now, { accountId: 'target' });
+    c.record(makeGroups(), now, { accountId: 'target' });
+    if (keepOther) b.record(makeGroups(), now, { accountId: 'other' });
+
+    const count = (h, accountId) => h.read({ accountId }).pools[0]?.windows['5h'].buckets[0].n ?? 0;
+    const persisted = JSON.parse(readFileSync(filePath, 'utf8'));
+    assert.equal(persisted.accounts.target.pools['Gemini Models']['5h'].buckets[0].n, 2, 'the later sample is still buffered');
+    assert.equal(a.clear('target'), true);
+    assert.equal(b.flush(), true, 'stale writer flushes before reading again');
+    assert.equal(count(open(), 'target'), 0);
+    assert.equal(count(open(), 'other'), keepOther ? 2 : 0, 'another account keeps its pending sample');
+
+    now += 1000;
+    a.record(makeGroups(0.4), now, { accountId: 'target' });
+    assert.equal(count(c, 'target'), 1, 'stale writer only sees post-clear samples even after the account reappears');
+    c.releaseMemory();
+    assert.equal(count(open(), 'target'), 1);
+    assert.equal(open().read({ accountId: 'target' }).pools[0].windows['5h'].buckets[0].first, 400);
+  });
+}

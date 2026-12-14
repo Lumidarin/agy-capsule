@@ -253,7 +253,7 @@ test('server records quota history incrementally only when enabled and exposes P
     throw new Error('unexpected url: ' + url);
   });
 
-  const { startPanel, inspectConversation } = await import('../agy-capsule/sidecars/agy_capsule/server.mjs?quota-history-test');
+  const { startPanel, inspectConversation, readUsageData } = await import('../agy-capsule/sidecars/agy_capsule/server.mjs?quota-history-test');
   const routes = new Map();
   class SidecarApp {
     api(path, fn, method = 'POST') { routes.set(method + ' ' + path, fn); }
@@ -295,6 +295,14 @@ test('server records quota history incrementally only when enabled and exposes P
   const gem = res.pools.find(p => p.id === 'Gemini Models');
   assert.equal(gem.windows['5h'].last.pct, 540);
   assert.equal(JSON.stringify(res).includes('user@example.com'), false, 'never leaks email to frontend');
+  assert.equal(readUsageData({ quotaHistoryVisible: true }), null, 'capsule disabled');
+  settingsRoute({ showUsageCapsule: true });
+  const folded = readUsageData();
+  assert.equal(folded.quotaEnabled, true);
+  assert.equal(folded.quotaData, null, 'do not copy history into the renderer until requested');
+  const unfolded = readUsageData({ quotaHistoryVisible: true });
+  assert.notEqual(unfolded.sig, folded.sig);
+  assert.deepEqual(unfolded.quotaData.pools, res.pools);
 
   // Clear action wipes persisted history for current account
   const cleared = historyRoute({ action: 'clear' });
@@ -307,6 +315,8 @@ test('server records quota history incrementally only when enabled and exposes P
   // Turning off stops recording; warm re-enable after account identity is known records cached sample without new fetch
   settingsRoute({ showQuotaHistory: false });
   assert.deepEqual(historyRoute({}), { enabled: false });
+  assert.equal(readUsageData({ quotaHistoryVisible: true }).quotaEnabled, false);
+  assert.equal(readUsageData({ quotaHistoryVisible: true }).quotaData, null);
   now += 180_000;
   groups = makeGroups(0.4, 0.7);
   await inspectConversation();

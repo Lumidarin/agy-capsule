@@ -1,3 +1,36 @@
+export const QUOTA_HISTORY_CSS = `    .qh-head-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+    .qh-clear-btn { padding: 2px 7px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.32)) 80%, transparent); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer; transition: color .1s ease, border-color .1s ease, background .1s ease; }
+    .qh-clear-btn:hover { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 7%, transparent); }
+    .qh-clear-btn[data-qh-confirm="true"] { color: #ef4444; border-color: color-mix(in srgb, #ef4444 48%, transparent); background: color-mix(in srgb, #ef4444 10%, transparent); }
+    .qh-clear-btn:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
+    .qh-clear-error { color: #ef4444; }
+    .qh-pools { display: flex; flex-wrap: wrap; gap: 4px; }
+    .qh-pool-tab { padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.28)) 80%, transparent); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer; transition: background .1s ease, color .1s ease, border-color .1s ease; }
+    .qh-pool-tab:hover, .qh-pool-tab[aria-selected="true"] { color: var(--foreground, #ebebeb); }
+    .qh-pool-tab[aria-selected="true"] { border-color: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 55%, transparent); background: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 14%, transparent); font-weight: 500; }
+    .qh-pool-tab:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
+    .qh-summary { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .qh-latest { font-size: 20px; font-weight: 600; line-height: 1.1; color: var(--foreground, #ebebeb); }
+    .qh-asof { font-size: 11px; color: var(--muted-foreground, #8e8e93); }
+    .qh-reset-count { margin-left: auto; font-size: 11px; color: var(--muted-foreground, #8e8e93); white-space: nowrap; }
+    .qh-chart-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .qh-plot { position: relative; display: flex; align-items: stretch; gap: 5px; height: 84px; padding-top: 14px; }
+    .qh-grid { position: absolute; left: 0; right: 30px; top: 14px; bottom: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; }
+    .qh-grid > span { display: block; width: 100%; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 55%, transparent); }
+    .qh-grid > span:last-child { border-top-color: var(--border, rgba(142, 142, 147, 0.34)); }
+    .qh-y-axis { flex: none; width: 26px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; font-size: 9.5px; line-height: 1; color: var(--muted-foreground, #8e8e93); pointer-events: none; }
+    .qh-bars { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: stretch; gap: 1px; }
+    .qh-slot { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-radius: 2px 2px 0 0; transition: background .1s ease; }
+    .qh-slot[data-qh-state="gap"] { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--muted-foreground, #8e8e93) 12%, transparent) 0 2px, transparent 2px 5px); }
+    .qh-slot[data-usage-tip]:hover, .qh-slot[data-usage-tip][data-tip-active] { background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
+    .qh-bar-fill { width: 100%; max-width: 10px; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--agy-theme-accent, #3b82f6); transition: filter .1s ease; }
+    .qh-slot[data-usage-tip]:hover .qh-bar-fill, .qh-slot[data-usage-tip][data-tip-active] .qh-bar-fill { filter: brightness(1.14); }
+    .qh-bar-zero { width: 100%; max-width: 10px; height: 2px; border-radius: 1px; background: var(--agy-theme-accent, #3b82f6); opacity: .88; }
+    .qh-reset-line { position: absolute; top: -14px; bottom: 0; border-left: 1px dashed color-mix(in srgb, var(--muted-foreground, #8e8e93) 72%, transparent); pointer-events: none; z-index: 2; }
+    .qh-reset-tag { position: absolute; top: 0; left: 2px; font-size: 9px; line-height: 11px; white-space: nowrap; color: var(--muted-foreground, #8e8e93); }
+    .qh-x-axis { display: flex; justify-content: space-between; align-items: center; padding-right: 31px; font-size: 10px; line-height: 1.2; color: var(--muted-foreground, #8e8e93); }
+`;
+
 // Sidebar plan quota history: 5h / weekly quota snapshots per official subscription pool.
 // Kept self-contained so the sidebar script can embed it beside usage presentation helpers.
 export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
@@ -227,14 +260,15 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
     };
   }
 
-  function quotaHistoryHtml(data, { pool = '', window = '5h', shift = 0, language = 'en', confirmClear = false, clearError = false, nowSec = Math.floor(Date.now() / 1000) } = {}) {
+  function quotaHistoryHtml(data, { pool = '', window = '5h', shift = 0, language = 'en', confirmClear = false, clearError = false, canClear = true, titleControl = '', nowSec = Math.floor(Date.now() / 1000) } = {}) {
     const t = dictionaries[language] || dictionaries.en;
     const win = window === 'weekly' ? 'weekly' : '5h';
     const clearBtn = `<button type="button" class="qh-clear-btn"${confirmClear ? ' data-qh-confirm="true"' : ''} data-qh-clear>${escapeHtml(confirmClear ? t.clearConfirm : t.clear)}</button>`;
     const winSeg = `<span class="usage-seg" role="group">`
       + [['5h', t.win5h], ['weekly', t.winWeekly]].map(([val, label]) => `<button type="button" data-qh-window="${val}" aria-pressed="${val === win}">${escapeHtml(label)}</button>`).join('')
       + '</span>';
-    const head = `<div class="usage-head"><span class="usage-title"${tipAttr({ prose: t.scopeTip })}>${escapeHtml(t.title)}</span><span class="qh-head-actions">${data?.pools?.length ? clearBtn : ''}${winSeg}</span></div>`
+    const title = `<span class="usage-title"${tipAttr({ prose: t.scopeTip })}>${escapeHtml(t.title)}</span>`;
+    const head = `<div class="usage-head">${titleControl || title}<span class="qh-head-actions">${canClear && data?.pools?.length ? clearBtn : ''}${winSeg}</span></div>`
       + (clearError ? `<div class="usage-note qh-clear-error" role="alert">${escapeHtml(t.clearFailed)}</div>` : '');
     const note = text => `<div class="usage-note">${escapeHtml(text)}</div>`;
     if (!data) return head + note(t.loading);

@@ -1,6 +1,7 @@
 import { createSidebarHtml, PANEL_VERSION } from './sidebar_ui.mjs';
 import { parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage } from './conversation_db.mjs';
 import { readdirSync, readFileSync, statSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir, release } from 'node:os';
 import { join, basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -543,12 +544,26 @@ const usageLifecycle = createUsageLifecycle({
 });
 const launchUsage = usageLifecycle.launch;
 const refreshLaunchUsage = usageLifecycle.refresh;
-function readUsageData() {
+let quotaCapsuleSnapshot = null;
+function readUsageData({ quotaHistoryVisible = false } = {}) {
   const prefs = settingsStore.read();
   usageLifecycle.sync(prefs);
-  if (prefs.showUsageCapsule !== true) return null;
+  const enabled = prefs.showUsageCapsule === true;
+  const quotaEnabled = enabled && hasQuotaHistoryConsumer(prefs);
+  if (!quotaEnabled || !quotaHistoryVisible) quotaCapsuleSnapshot = null;
+  if (!enabled) return null;
   refreshLaunchUsage();
-  return { data: launchUsage.data, sig: launchUsage.sig || 'loading' };
+  const now = Date.now();
+  const accountId = cachedAccountId || 'default';
+  if (quotaEnabled && quotaHistoryVisible && (!quotaCapsuleSnapshot
+    || quotaCapsuleSnapshot.accountId !== accountId || now - quotaCapsuleSnapshot.at >= 3000)) {
+    const data = inspectQuotaHistory();
+    const sig = createHash('sha256').update(JSON.stringify([data.pools, Math.floor(data.nowSec / 60)]))
+      .digest('hex').slice(0, 16);
+    quotaCapsuleSnapshot = { accountId, at: now, data, sig };
+  }
+  const sig = JSON.stringify([launchUsage.sig || 'loading', quotaEnabled, quotaCapsuleSnapshot?.sig ?? null]);
+  return { data: launchUsage.data, sig, quotaEnabled, quotaData: quotaCapsuleSnapshot?.data ?? null };
 }
 async function readLaunchPanel() {
   const prefs = settingsStore.read();
@@ -727,6 +742,7 @@ function inspectQuotaHistory(data = {}) {
   const accountId = cachedAccountId || 'default';
   if (data?.action === 'clear') {
     const cleared = quotaHistory.clear(accountId);
+    if (cleared) quotaCapsuleSnapshot = null;
     if (!cleared) {
       return {
         ok: false,
@@ -753,7 +769,7 @@ const UI_HTML = createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
   routes: assetRoutes, quotaExporter });
 
 const rememberCloudTelemetry = cloudTelemetryStore.set;
-export { inspectConversation, inspectUsage, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry };
+export { inspectConversation, inspectUsage, readUsageData, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry };
 
 const isMain = (() => {
   try {

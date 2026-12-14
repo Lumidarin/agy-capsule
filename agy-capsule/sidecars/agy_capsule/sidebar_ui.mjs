@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS } from './settings.mjs';
 import { createPresentation, getPresentationScript } from './ui.mjs';
 import { createUsagePresentation } from './usage_ui.mjs';
-import { createQuotaHistoryPresentation } from './quota_history_ui.mjs';
+import { createQuotaHistoryPresentation, QUOTA_HISTORY_CSS } from './quota_history_ui.mjs';
 import { EFFORT_BAR_CSS, EFFORT_TRACK_MARKUP } from './effort_bar.mjs';
 import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
@@ -930,37 +930,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .usage-tip-v { flex: none; font-weight: 500; color: color-mix(in srgb, var(--foreground, #ebebeb) 92%, transparent); white-space: nowrap; }
     .usage-tip-foot { margin-top: 6px; padding-top: 5px; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 70%, transparent); font-size: 10.5px; color: var(--muted-foreground, #8e8e93); overflow-wrap: anywhere; }
     .usage-tip-prose { color: color-mix(in srgb, var(--foreground, #ebebeb) 90%, transparent); overflow-wrap: anywhere; }
-    .qh-head-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-    .qh-clear-btn { padding: 2px 7px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.32)) 80%, transparent); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer; transition: color .1s ease, border-color .1s ease, background .1s ease; }
-    .qh-clear-btn:hover { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 7%, transparent); }
-    .qh-clear-btn[data-qh-confirm="true"] { color: #ef4444; border-color: color-mix(in srgb, #ef4444 48%, transparent); background: color-mix(in srgb, #ef4444 10%, transparent); }
-    .qh-clear-btn:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
-    .qh-clear-error { color: #ef4444; }
-    .qh-pools { display: flex; flex-wrap: wrap; gap: 4px; }
-    .qh-pool-tab { padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.28)) 80%, transparent); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer; transition: background .1s ease, color .1s ease, border-color .1s ease; }
-    .qh-pool-tab:hover, .qh-pool-tab[aria-selected="true"] { color: var(--foreground, #ebebeb); }
-    .qh-pool-tab[aria-selected="true"] { border-color: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 55%, transparent); background: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 14%, transparent); font-weight: 500; }
-    .qh-pool-tab:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
-    .qh-summary { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-    .qh-latest { font-size: 20px; font-weight: 600; line-height: 1.1; color: var(--foreground, #ebebeb); }
-    .qh-asof { font-size: 11px; color: var(--muted-foreground, #8e8e93); }
-    .qh-reset-count { margin-left: auto; font-size: 11px; color: var(--muted-foreground, #8e8e93); white-space: nowrap; }
-    .qh-chart-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-    .qh-plot { position: relative; display: flex; align-items: stretch; gap: 5px; height: 84px; padding-top: 14px; }
-    .qh-grid { position: absolute; left: 0; right: 30px; top: 14px; bottom: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; }
-    .qh-grid > span { display: block; width: 100%; border-top: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.24)) 55%, transparent); }
-    .qh-grid > span:last-child { border-top-color: var(--border, rgba(142, 142, 147, 0.34)); }
-    .qh-y-axis { flex: none; width: 26px; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; font-size: 9.5px; line-height: 1; color: var(--muted-foreground, #8e8e93); pointer-events: none; }
-    .qh-bars { position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: stretch; gap: 1px; }
-    .qh-slot { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; border-radius: 2px 2px 0 0; transition: background .1s ease; }
-    .qh-slot[data-qh-state="gap"] { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--muted-foreground, #8e8e93) 12%, transparent) 0 2px, transparent 2px 5px); }
-    .qh-slot[data-usage-tip]:hover, .qh-slot[data-usage-tip][data-tip-active] { background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
-    .qh-bar-fill { width: 100%; max-width: 10px; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--agy-theme-accent, #3b82f6); transition: filter .1s ease; }
-    .qh-slot[data-usage-tip]:hover .qh-bar-fill, .qh-slot[data-usage-tip][data-tip-active] .qh-bar-fill { filter: brightness(1.14); }
-    .qh-bar-zero { width: 100%; max-width: 10px; height: 2px; border-radius: 1px; background: var(--agy-theme-accent, #3b82f6); opacity: .88; }
-    .qh-reset-line { position: absolute; top: -14px; bottom: 0; border-left: 1px dashed color-mix(in srgb, var(--muted-foreground, #8e8e93) 72%, transparent); pointer-events: none; z-index: 2; }
-    .qh-reset-tag { position: absolute; top: 0; left: 2px; font-size: 9px; line-height: 11px; white-space: nowrap; color: var(--muted-foreground, #8e8e93); }
-    .qh-x-axis { display: flex; justify-content: space-between; align-items: center; padding-right: 31px; font-size: 10px; line-height: 1.2; color: var(--muted-foreground, #8e8e93); }
+    ${QUOTA_HISTORY_CSS}
     @container stats (width < 420px) {
       .usage-block:not([hidden]) ~ .usage-block:not([hidden]) { padding-top: calc(var(--agy-section-gap, 6px) + 2px); border-top: 1px solid var(--border, rgba(142, 142, 147, 0.24)); }
     }

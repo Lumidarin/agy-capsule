@@ -935,6 +935,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .qh-clear-btn:hover { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 7%, transparent); }
     .qh-clear-btn[data-qh-confirm="true"] { color: #ef4444; border-color: color-mix(in srgb, #ef4444 48%, transparent); background: color-mix(in srgb, #ef4444 10%, transparent); }
     .qh-clear-btn:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
+    .qh-clear-error { color: #ef4444; }
     .qh-pools { display: flex; flex-wrap: wrap; gap: 4px; }
     .qh-pool-tab { padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.28)) 80%, transparent); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer; transition: background .1s ease, color .1s ease, border-color .1s ease; }
     .qh-pool-tab:hover, .qh-pool-tab[aria-selected="true"] { color: var(--foreground, #ebebeb); }
@@ -2118,6 +2119,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     let qhShift = 0;
     let qhConfirmClear = false;
     let qhConfirmTimer = null;
+    let qhClearError = false;
     let usageTipTarget = null;
     let usageTipTimer = null;
     let usageTipPending = null;
@@ -2342,6 +2344,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
             shift: qhShift,
             language: document.body.dataset.language,
             confirmClear: qhConfirmClear,
+            clearError: qhClearError,
             nowSec: qhData?.nowSec || Math.floor(Date.now() / 1000),
           };
           const qhKey = JSON.stringify([qhData, qhViewOpts]);
@@ -2398,12 +2401,22 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       qhBusy = true;
       try {
         const d = await (await postApi('/api/quota-history', { action: 'clear' }, AbortSignal.timeout(10000))).json();
+        if (!d || d.ok === false || d.cleared !== true) {
+          qhClearError = true;
+          if (Array.isArray(d?.pools)) qhData = d;
+          renderUsage();
+          return;
+        }
+        qhClearError = false;
         if (Array.isArray(d?.pools)) qhData = d;
         else qhData = { version: 1, nowSec: Math.floor(Date.now() / 1000), pools: [] };
         qhShift = 0;
         qhDueAt = Date.now() + 60000;
         renderUsage();
-      } catch {} finally {
+      } catch {
+        qhClearError = true;
+        renderUsage();
+      } finally {
         qhBusy = false;
       }
     }
@@ -2417,6 +2430,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
             qhConfirmClear = false;
             void clearQuotaHistory();
           } else {
+            qhClearError = false;
             qhConfirmClear = true;
             if (qhConfirmTimer) clearTimeout(qhConfirmTimer);
             qhConfirmTimer = setTimeout(() => { qhConfirmTimer = null; qhConfirmClear = false; renderUsage(); }, 4000);
@@ -2424,6 +2438,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           }
           return;
         }
+        qhClearError = false;
         const { qhWindow: winVal, qhPool: poolVal, qhShift: shiftVal } = qhDs;
         if (winVal) { qhWindow = winVal; qhShift = 0; }
         if (poolVal) { qhPool = poolVal; qhShift = 0; }

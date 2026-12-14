@@ -723,13 +723,23 @@ const composerFeatures = {
 };
 function inspectQuotaHistory(data = {}) {
   const prefs = settingsStore.read();
+  const enabled = hasQuotaHistoryConsumer(prefs);
   const accountId = cachedAccountId || 'default';
   if (data?.action === 'clear') {
-    quotaHistory.clear(accountId);
-    if (!hasQuotaHistoryConsumer(prefs)) return { enabled: false, cleared: true };
-    return { enabled: true, cleared: true, ...quotaHistory.read({ accountId, currentGroups: cachedQuota?.quotaGroups || [] }) };
+    const cleared = quotaHistory.clear(accountId);
+    if (!cleared) {
+      return {
+        ok: false,
+        cleared: false,
+        error: 'clear_failed',
+        enabled,
+        ...(enabled ? quotaHistory.read({ accountId, currentGroups: cachedQuota?.quotaGroups || [] }) : {}),
+      };
+    }
+    if (!enabled) return { ok: true, enabled: false, cleared: true };
+    return { ok: true, enabled: true, cleared: true, ...quotaHistory.read({ accountId, currentGroups: cachedQuota?.quotaGroups || [] }) };
   }
-  if (!hasQuotaHistoryConsumer(prefs)) return { enabled: false };
+  if (!enabled) return { enabled: false };
   return { enabled: true, ...quotaHistory.read({ accountId, currentGroups: cachedQuota?.quotaGroups || [] }) };
 }
 const assetRoutes = {

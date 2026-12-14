@@ -125,12 +125,15 @@ test('createQuotaHistory buckets snapshots, merges concurrent writers, isolates 
     assert.equal(afterPrune.windows['5h'].buckets.length, 1);
     assert.ok(afterPrune.windows.weekly.buckets.length >= 2);
 
-    // Clear only affects target account
+    // Clear only affects target account; second reader instance invalidates its cache cleanly
+    assert.equal(h2.read({ accountId: acctA }).pools.length, 2);
     assert.equal(h1.clear(acctA), true);
     assert.equal(h1.read({ accountId: acctA }).pools.length, 0);
-    assert.equal(h1.read({ accountId: acctB }).pools.length, 2);
+    assert.equal(h2.read({ accountId: acctA }).pools.length, 0, 'reader cache drops cleared account when file stays for another account');
+    assert.equal(h2.read({ accountId: acctB }).pools.length, 2);
     assert.equal(h1.clear(acctB), true);
     assert.equal(existsSync(file), false, 'file removed once all accounts are cleared');
+    assert.equal(h2.read({ accountId: acctB }).pools.length, 0, 'reader cache drops cleared account after file removal');
 
     // Disk failure isolation
     mkdirSync(file);
@@ -214,6 +217,8 @@ test('quotaHistoryUi distinguishes 0% from gaps, renders reset lines, handles mi
   assert.equal(argonWeeklyView.slots.length, 60);
   const argonWeekly = qhUi.quotaHistoryHtml(data, { pool: 'Argon', window: 'weekly', language: 'en', nowSec });
   assert.match(argonWeekly, /85%/);
+  const clearErrHtml = qhUi.quotaHistoryHtml(data, { pool: 'Gemini Models', window: '5h', language: 'zh-CN', clearError: true, nowSec });
+  assert.match(clearErrHtml, /role="alert"[^>]*>清空历史失败/);
 });
 
 test('server records quota history incrementally only when enabled and exposes POST /api/quota-history', async t => {
@@ -292,6 +297,7 @@ test('server records quota history incrementally only when enabled and exposes P
 
   // Clear action wipes persisted history for current account
   const cleared = historyRoute({ action: 'clear' });
+  assert.equal(cleared.ok, true);
   assert.equal(cleared.cleared, true);
   assert.equal(cleared.pools.length, 0);
   assert.equal(existsSync(historyFile), false);
@@ -307,4 +313,13 @@ test('server records quota history incrementally only when enabled and exposes P
   assert.equal(quotaCalls, 3);
   assert.equal(existsSync(historyFile), true);
   assert.equal(historyRoute({}).pools.find(p => p.id === 'Gemini Models').windows['5h'].last.pct, 400);
+
+  // Clear failure propagates ok: false, cleared: false and retains existing cached history
+  rmSync(historyFile);
+  mkdirSync(historyFile);
+  const failedClear = historyRoute({ action: 'clear' });
+  assert.equal(failedClear.ok, false);
+  assert.equal(failedClear.cleared, false);
+  assert.equal(failedClear.error, 'clear_failed');
+  assert.equal(failedClear.pools.find(p => p.id === 'Gemini Models').windows['5h'].last.pct, 400);
 });

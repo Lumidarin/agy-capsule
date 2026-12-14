@@ -238,6 +238,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
   let store = null;
   let lastDiskKey = '';
   let dirty = false;
+  const dirtyAccounts = new Set();
   let lastFlushMs = 0;
 
   function loadFromDisk() {
@@ -262,6 +263,35 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     return store;
   }
 
+  function syncFromDisk(nowSec) {
+    const key = statKey(filePath);
+    if (key === null) return ensureStore();
+    if (key === '') {
+      if (lastDiskKey !== '') {
+        // File disappeared on disk (e.g. cleared by another instance); drop cached state.
+        store = emptyStore();
+        lastDiskKey = '';
+        dirty = false;
+        dirtyAccounts.clear();
+      } else {
+        ensureStore();
+      }
+      return store;
+    }
+    if (store && key === lastDiskKey) return store;
+    const disk = loadFromDisk();
+    if (!dirty || !store) {
+      store = disk;
+    } else {
+      const dirtyOnly = emptyStore();
+      for (const acctKey of dirtyAccounts) {
+        if (store.accounts[acctKey]) dirtyOnly.accounts[acctKey] = store.accounts[acctKey];
+      }
+      store = mergeStores(disk, dirtyOnly, nowSec);
+    }
+    return store;
+  }
+
   function writeStore(nextStore) {
     let tmp;
     try {
@@ -271,6 +301,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
         store = emptyStore();
         lastDiskKey = '';
         dirty = false;
+        dirtyAccounts.clear();
         lastFlushMs = now();
         return true;
       }
@@ -281,6 +312,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
       store = nextStore;
       lastDiskKey = statKey(filePath) || '';
       dirty = false;
+      dirtyAccounts.clear();
       lastFlushMs = now();
       return true;
     } catch {
@@ -297,7 +329,11 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     let target = store;
     if (diskKey && diskKey !== lastDiskKey) {
       const disk = loadFromDisk();
-      target = mergeStores(disk, store, nowSec);
+      const dirtyOnly = emptyStore();
+      for (const acctKey of dirtyAccounts) {
+        if (store.accounts[acctKey]) dirtyOnly.accounts[acctKey] = store.accounts[acctKey];
+      }
+      target = mergeStores(disk, dirtyOnly, nowSec);
     } else {
       target = mergeStores(null, store, nowSec);
     }
@@ -308,7 +344,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     const sample = extractQuotaSample(groups, observedAtMs, { cloudPaygo });
     if (!sample) return false;
     const acctKey = accountId || 'default';
-    const current = ensureStore();
+    const current = syncFromDisk(sample.observedAtSec);
     const acct = current.accounts[acctKey] ??= { pools: {} };
     let shouldFlush = lastFlushMs === 0 || (now() - lastFlushMs >= FLUSH_INTERVAL_MS);
 
@@ -356,6 +392,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
       }
     }
     dirty = true;
+    dirtyAccounts.add(acctKey);
     if (shouldFlush) flush();
     return true;
   }
@@ -363,13 +400,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
   function read({ accountId = 'default', currentGroups = [] } = {}) {
     const acctKey = accountId || 'default';
     const nowSec = Math.floor(now() / 1000);
-    const diskKey = statKey(filePath);
-    if (diskKey && diskKey !== lastDiskKey) {
-      const disk = loadFromDisk();
-      store = store ? mergeStores(disk, store, nowSec) : disk;
-    } else {
-      ensureStore();
-    }
+    syncFromDisk(nowSec);
     const acct = store.accounts[acctKey];
     const poolIds = new Set(Object.keys(acct?.pools || {}));
     const pools = [];
@@ -402,9 +433,10 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
 
   function clear(accountId = 'default') {
     const acctKey = accountId || 'default';
-    const current = loadFromDisk();
-    const next = store ? mergeStores(current, store, Math.floor(now() / 1000)) : current;
+    const nowSec = Math.floor(now() / 1000);
+    const next = mergeStores(null, syncFromDisk(nowSec), nowSec);
     delete next.accounts[acctKey];
+    dirtyAccounts.delete(acctKey);
     return writeStore(next);
   }
 
@@ -413,6 +445,7 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     store = null;
     lastDiskKey = '';
     dirty = false;
+    dirtyAccounts.clear();
   }
 
   return { record, read, flush, clear, releaseMemory };

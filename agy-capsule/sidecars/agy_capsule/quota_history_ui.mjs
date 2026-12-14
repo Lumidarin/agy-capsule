@@ -9,6 +9,7 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
       winWeekly: 'Weekly',
       clear: 'Clear',
       clearConfirm: 'Confirm?',
+      clearFailed: 'Could not clear saved history. Check file permissions and try again.',
       loading: 'Loading quota history…',
       empty: 'No official subscription quota recorded yet.',
       noWindowData: 'This pool does not report a {window} window.',
@@ -35,6 +36,7 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
       winWeekly: '每周',
       clear: '清空',
       clearConfirm: '确认清空?',
+      clearFailed: '清空历史失败，请检查本地文件权限后重试。',
       loading: '正在读取额度历史…',
       empty: '暂未记录到官方套餐额度变化。',
       noWindowData: '当前模型池暂未提供 {window} 额度窗口。',
@@ -61,6 +63,7 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
       winWeekly: '每週',
       clear: '清空',
       clearConfirm: '確認清空?',
+      clearFailed: '清空歷史失敗，請檢查本機檔案權限後重試。',
       loading: '正在讀取額度歷史…',
       empty: '尚未記錄到官方方案額度變化。',
       noWindowData: '目前模型池暫未提供 {window} 額度視窗。',
@@ -224,14 +227,15 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
     };
   }
 
-  function quotaHistoryHtml(data, { pool = '', window = '5h', shift = 0, language = 'en', confirmClear = false, nowSec = Math.floor(Date.now() / 1000) } = {}) {
+  function quotaHistoryHtml(data, { pool = '', window = '5h', shift = 0, language = 'en', confirmClear = false, clearError = false, nowSec = Math.floor(Date.now() / 1000) } = {}) {
     const t = dictionaries[language] || dictionaries.en;
     const win = window === 'weekly' ? 'weekly' : '5h';
     const clearBtn = `<button type="button" class="qh-clear-btn"${confirmClear ? ' data-qh-confirm="true"' : ''} data-qh-clear>${escapeHtml(confirmClear ? t.clearConfirm : t.clear)}</button>`;
     const winSeg = `<span class="usage-seg" role="group">`
       + [['5h', t.win5h], ['weekly', t.winWeekly]].map(([val, label]) => `<button type="button" data-qh-window="${val}" aria-pressed="${val === win}">${escapeHtml(label)}</button>`).join('')
       + '</span>';
-    const head = `<div class="usage-head"><span class="usage-title"${tipAttr({ prose: t.scopeTip })}>${escapeHtml(t.title)}</span><span class="qh-head-actions">${data?.pools?.length ? clearBtn : ''}${winSeg}</span></div>`;
+    const head = `<div class="usage-head"><span class="usage-title"${tipAttr({ prose: t.scopeTip })}>${escapeHtml(t.title)}</span><span class="qh-head-actions">${data?.pools?.length ? clearBtn : ''}${winSeg}</span></div>`
+      + (clearError ? `<div class="usage-note qh-clear-error" role="alert">${escapeHtml(t.clearFailed)}</div>` : '');
     const note = text => `<div class="usage-note">${escapeHtml(text)}</div>`;
     if (!data) return head + note(t.loading);
 

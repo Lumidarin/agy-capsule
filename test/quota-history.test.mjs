@@ -140,7 +140,7 @@ test('createQuotaHistory buckets snapshots, merges concurrent writers, isolates 
     mkdirSync(file);
     assert.equal(h1.record(makeGroups(0.5, 0.5), now, { accountId: acctA }), true);
     assert.equal(h1.flush(), false);
-    assert.deepEqual(readdirSync(dir), ['quota-history.json']);
+    assert.deepEqual(readdirSync(dir).sort(), ['quota-history.json', 'quota-history.json.lock.sqlite']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

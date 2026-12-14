@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -8,6 +9,7 @@ export const QUOTA_WINDOW_SPECS = Object.freeze({
   '5h': Object.freeze({ bucketSec: 1800, retentionSec: 14 * 86400, pageSlots: 48 }),
   weekly: Object.freeze({ bucketSec: 43200, retentionSec: 90 * 86400, pageSlots: 48 }),
 });
+const WRITE_LOCK_TIMEOUT_MS = 150;
 const FLUSH_INTERVAL_MS = 5 * 60_000;
 const RESET_DEDUP_SEC = 120;
 
@@ -269,14 +271,33 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     return true;
   }
 
-  function writeStore(nextStore) {
-    let tmp;
+  function withWriteLock(operation) {
+    let db;
     try {
       mkdirSync(dirname(filePath), { recursive: true });
-      tmp = filePath + '.' + process.pid + '.' + randomUUID() + '.tmp';
+      // SQLite acquires a cross-process OS file lock and releases it on exit,
+      // even if a writer crashes. No quota data is stored in this database.
+      db = new DatabaseSync(filePath + '.lock.sqlite');
+      db.exec('PRAGMA busy_timeout = ' + WRITE_LOCK_TIMEOUT_MS);
+      db.exec('BEGIN IMMEDIATE');
+      return operation();
+    } catch {
+      return false;
+    } finally {
+      // No SQL data is changed; closing rolls back the lock-only transaction.
+      try { db?.close(); } catch {}
+    }
+  }
+
+  // Called only with the SQLite write lock, including the disk read before it.
+  function writeStore(nextStore) {
+    const tmp = filePath + '.tmp';
+    try {
+      // A killed writer may have left this behind. All writers use the same
+      // locked path, so a successful clear also removes an abandoned snapshot.
+      try { unlinkSync(tmp); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
       writeFileSync(tmp, JSON.stringify(nextStore) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       const writtenKey = statKey(tmp);
-      // Refuse a write based on a snapshot that changed while preparing it.
       if (!writtenKey || statKey(filePath) !== lastDiskKey) return false;
       renameSync(tmp, filePath);
       store = nextStore;
@@ -287,15 +308,17 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
     } catch {
       return false;
     } finally {
-      if (tmp) { try { unlinkSync(tmp); } catch {} }
+      try { unlinkSync(tmp); } catch {}
     }
   }
 
   function flush() {
     if (!dirtyAccounts.size) return true;
-    const nowSec = Math.floor(now() / 1000);
-    if (!syncFromDisk(nowSec)) return false;
-    return !dirtyAccounts.size || writeStore(mergeStores(null, store, nowSec));
+    return withWriteLock(() => {
+      const nowSec = Math.floor(now() / 1000);
+      if (!syncFromDisk(nowSec)) return false;
+      return !dirtyAccounts.size || writeStore(mergeStores(null, store, nowSec));
+    });
   }
 
   function record(groups, observedAtMs = now(), { accountId = 'default', cloudPaygo = false } = {}) {
@@ -391,13 +414,15 @@ export function createQuotaHistory({ filePath = quotaHistoryPath(), now = Date.n
 
   function clear(accountId = 'default') {
     const acctKey = accountId || 'default';
-    const nowSec = Math.floor(now() / 1000);
-    if (!syncFromDisk(nowSec)) return false;
-    const next = mergeStores(null, store, nowSec);
-    delete next.accounts[acctKey];
-    // Keep the marker even when there are no samples left on disk.
-    next.clearTokens[acctKey] = randomUUID();
-    return writeStore(next);
+    return withWriteLock(() => {
+      const nowSec = Math.floor(now() / 1000);
+      if (!syncFromDisk(nowSec)) return false;
+      const next = mergeStores(null, store, nowSec);
+      delete next.accounts[acctKey];
+      // Keep the marker even when there are no samples left on disk.
+      next.clearTokens[acctKey] = randomUUID();
+      return writeStore(next);
+    });
   }
 
   function releaseMemory() {

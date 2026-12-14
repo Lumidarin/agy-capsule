@@ -39,7 +39,7 @@ export function usageChartPicker(labels, selected, language, escapeHtml) {
   const label = prompt.replace('{name}', () => labels[next]);
   return '<button type="button" class="dk-usage-view" data-usage-chart="' + next + '" aria-label="' + escapeHtml(label) + '">'
     + '<span class="usage-title" aria-hidden="true">' + escapeHtml(labels[selected]) + '</span>'
-    + '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>'
+    + '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5h10.75m-2.75-2.75L13.25 5 10.5 7.75M13.5 11H2.75m2.75-2.75L2.75 11l2.75 2.75"/></svg>'
     + '</button>';
 }
 

@@ -4,14 +4,20 @@ export const QUOTA_HISTORY_CSS = `    .qh-head-actions { display: inline-flex; a
     .qh-clear-btn[data-qh-confirm="true"] { color: #ef4444; border-color: color-mix(in srgb, #ef4444 48%, transparent); background: color-mix(in srgb, #ef4444 10%, transparent); }
     .qh-clear-btn:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
     .qh-clear-error { color: #ef4444; }
-    .qh-pools { display: flex; flex-wrap: wrap; gap: 4px; }
+    .qh-pools { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+    .usage-nav .qh-shift-btn { appearance: none; flex: none; width: 18px; height: 20px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: inherit; font-family: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+    .usage-nav .qh-shift-btn:hover:enabled { color: var(--foreground, #ebebeb); background: color-mix(in srgb, var(--foreground, #ebebeb) 8%, transparent); }
+    .usage-nav .qh-shift-btn:disabled { opacity: .35; cursor: default; }
+    .usage-nav .qh-shift-btn:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
+
     .qh-pool-tab { padding: 2px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--border, rgba(142, 142, 147, 0.28)) 80%, transparent); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11px; line-height: 1.3; cursor: pointer; transition: background .1s ease, color .1s ease, border-color .1s ease; }
     .qh-pool-tab:hover, .qh-pool-tab[aria-selected="true"] { color: var(--foreground, #ebebeb); }
     .qh-pool-tab[aria-selected="true"] { border-color: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 55%, transparent); background: color-mix(in srgb, var(--agy-theme-accent, #3b82f6) 14%, transparent); font-weight: 500; }
     .qh-pool-tab:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 1px; }
     .qh-summary { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
     .qh-latest { font-size: 20px; font-weight: 600; line-height: 1.1; color: var(--foreground, #ebebeb); }
-    .qh-asof { font-size: 11px; color: var(--muted-foreground, #8e8e93); }
+    .qh-summary .qh-pools { margin-inline-start: 2px; }
+    .qh-asof { white-space: nowrap; font-size: 11px; color: var(--muted-foreground, #8e8e93); }
     .qh-reset-count { margin-left: auto; font-size: 11px; color: var(--muted-foreground, #8e8e93); white-space: nowrap; }
     .qh-chart-wrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
     .qh-plot { position: relative; display: flex; align-items: stretch; gap: 5px; height: 84px; padding-top: 14px; }
@@ -292,7 +298,7 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
     const asOfText = view.latest ? t.asOf.replace('{time}', fmtDateTime(view.latest.at)) : '';
     const summary = `<div class="qh-summary"><span class="qh-latest">${escapeHtml(latestPct)}</span>`
       + (asOfText ? `<span class="qh-asof">${escapeHtml(asOfText)}${view.pools.length === 1 ? ` · ${escapeHtml(view.selectedLabel)}` : ''}</span>` : '')
-      + '</div>';
+      + poolTabs + '</div>';
 
     const rangeLabel = view.pageShift === 0 && win === '5h'
       ? `${fmtDateTime(view.pageStart)} – ${t.now}`
@@ -378,7 +384,7 @@ export function createQuotaHistoryPresentation(formatGroupTitle, escapeHtml) {
       + xTicks
       + `</div>`;
 
-    return head + poolTabs + summary + nav + chart;
+    return head + summary + nav + chart;
   }
 
   return { dictionaries, alignSlotStart, stepSlotStart, buildQuotaHistoryView, quotaHistoryHtml };

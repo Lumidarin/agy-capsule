@@ -25,9 +25,9 @@ test('both capsule charts use one localized picker; clear stays in the sidebar',
   const nowSec = Math.floor(Date.now() / 1000);
   const data = { nowSec, pools: [{ id: 'Test', windows: { '5h': { buckets: [], resets: [] } } }] };
   const quota = history.quotaHistoryHtml(data, { language, nowSec, canClear: false, titleControl: usageChartPicker(labels, 'quota', language, escapeHtml) });
-  assert.match(activity, /<select data-usage-chart aria-label="\u5207\u6362\u56fe\u8868">/u);
-  assert.match(activity, /<option value="activity" selected>/);
-  assert.match(quota, /<option value="quota" selected>/);
+  assert.match(activity, /<button type="button" class="dk-usage-view" data-usage-chart="quota"/);
+  assert.match(quota, /data-usage-chart="activity"/);
+  assert.doesNotMatch(activity, /<select/);
   assert.doesNotMatch(quota, /data-qh-clear/);
   assert.match(history.quotaHistoryHtml(data), /data-qh-clear/);
   assert.doesNotMatch(usage.activityHtml(null), /data-usage-chart/);

@@ -34,15 +34,14 @@ export function usageChartOptions(prefs, quotaHistoryEnabled, requested) {
 }
 
 export function usageChartPicker(labels, selected, language, escapeHtml) {
-  const label = ({ en: 'Chart', 'zh-CN': '切换图表', 'zh-TW': '切換圖表' })[language] || 'Chart';
-  const entries = [['activity', labels.activity], ['quota', labels.quota]];
-  return '<span class="dk-usage-view"><span class="usage-title" aria-hidden="true">' + escapeHtml(labels[selected]) + '</span>'
+  const next = selected === 'quota' ? 'activity' : 'quota';
+  const prompt = ({ en: 'Switch to {name}', 'zh-CN': '切换到{name}', 'zh-TW': '切換到{name}' })[language] || 'Switch to {name}';
+  const label = prompt.replace('{name}', () => labels[next]);
+  return '<button type="button" class="dk-usage-view" data-usage-chart="' + next + '" aria-label="' + escapeHtml(label) + '">'
+    + '<span class="usage-title" aria-hidden="true">' + escapeHtml(labels[selected]) + '</span>'
     + '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>'
-    + '<select data-usage-chart aria-label="' + escapeHtml(label) + '">'
-    + entries.map(([key, name]) => '<option value="' + key + '"' + (key === selected ? ' selected' : '') + '>' + escapeHtml(name) + '</option>').join('')
-    + '</select></span>';
+    + '</button>';
 }
-
 
 const { escapeHtml, appearance, cacheView, contextBreakdown, quotaView, quotaStaleNote, makeRingSvg } = createPresentation();
 
@@ -991,10 +990,9 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .usage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         #deck-metrics-strip .usage-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--foreground, #ebebeb); color: color-mix(in srgb, var(--foreground, #ebebeb) 88%, transparent); }
         ${QUOTA_HISTORY_CSS}
-        #deck-metrics-strip .dk-usage-view { position: relative; display: inline-flex; align-items: center; gap: 3px; min-width: 0; min-height: 26px; border-radius: 4px; }
+        #deck-metrics-strip .dk-usage-view { display: inline-flex; align-items: center; gap: 3px; min-width: 0; min-height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
         #deck-metrics-strip .dk-usage-view svg { width: 14px; height: 14px; flex: none; color: var(--muted-foreground, #8e8e93); }
-        #deck-metrics-strip .dk-usage-view select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; }
-        #deck-metrics-strip .dk-usage-view:focus-within { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 2px; }
+        #deck-metrics-strip .dk-usage-view:focus-visible { outline: 2px solid var(--agy-theme-accent, #3b82f6); outline-offset: 2px; }
         #deck-metrics-strip .dk-usage-view:hover svg { color: var(--foreground, #ebebeb); }
         #deck-metrics-strip .usage-seg { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: 6px; background: color-mix(in srgb, var(--foreground, #ebebeb) 6%, transparent); border: 1px solid color-mix(in srgb, var(--foreground, #ebebeb) 12%, transparent); }
         #deck-metrics-strip .usage-seg button { padding: 1px 7px; border: 0; border-radius: 4px; background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 11.5px; cursor: pointer; }
@@ -1722,16 +1720,15 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         root._renderUsagePanels();
       }
     });
-    usagePopEl?.addEventListener('change', event => {
-      if (!event.target?.matches?.('[data-usage-chart]')) return;
-      event.stopPropagation();
-      usageState.chart = event.target.value === 'quota' ? 'quota' : 'activity';
-      root._renderUsagePanels();
-      root._layoutPopovers();
-      usagePopEl.querySelector('[data-usage-chart]')?.focus();
-    });
     usagePopEl?.addEventListener('click', (event) => {
       event.stopPropagation();
+      const chart = event.target?.closest?.('[data-usage-chart]');
+      if (chart) {
+        usageState.chart = chart.dataset.usageChart;
+        root._renderUsagePanels();
+        root._layoutPopovers();
+        return;
+      }
       const qh = event.target?.closest?.('[data-qh-window], [data-qh-pool], [data-qh-shift]');
       if (qh && !qh.disabled) {
         const { qhWindow, qhPool, qhShift } = qh.dataset;

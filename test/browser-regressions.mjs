@@ -1311,6 +1311,61 @@ await test('A newer injector takes over the same bundle and rejects an in-flight
   }
 });
 
+await test('Git footer uses the exact chat folder, copies full values and gives up space first', async t => {
+  const browser = await chromium.launch(launch);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const id = '11111111-1111-1111-1111-111111111111';
+  await page.setContent('<main data-testid="conversation-view" style="margin-top:380px"><div class="agy-composer-footer" style="display:flex;width:700px"><div style="display:flex;flex:1;align-items:center"><button style="width:100px">Gemini</button></div><button style="width:90px">Send</button></div></main>');
+  await page.evaluate(id => {
+    document.querySelector('main').dataset.cascadeId = id;
+    const footer = document.querySelector('.agy-composer-footer > div');
+    window.slice = { conversationId: id, metadata: { workspaces: [{ workspaceFolderAbsoluteUri: 'file:///checkout', gitRootAbsoluteUri: 'file:///main' }] } };
+    const provider = { getState: () => ({ conversationId: id, trajectorySlice: window.slice }) };
+    footer.__reactFiber$fixture = { memoizedProps: { value: { getAgentStates: () => new Map([[id, { provider }]]) } } };
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
+  }, id);
+  await page.evaluate(buildRuntimeBundle(owner).code);
+  const folder = gitBranch => page.evaluate(([owner, gitBranch]) =>
+    __agyCapsuleDeck.readState(owner, { gitBranch }).panes[0].workspaceUri, [owner, gitBranch]);
+  assert.equal(await folder(false), undefined);
+  assert.equal(await folder(true), 'file:///checkout');
+  await page.evaluate(() => { window.slice.conversationId = 'other'; });
+  assert.equal(await folder(true), undefined);
+  await page.evaluate(id => { window.slice.conversationId = id; }, id);
+  const data = snapshot();
+  data.git = { path: '/worktrees/checkout/client', ref: 'fix/long-branch-name-for-narrow-composers', worktree: true };
+  const pill = page.locator('[data-el=grpGit] .dk-pill');
+  const pop = page.locator('.dk-git-pop');
+  await apply(page, data);
+  assert.equal(await pill.isVisible(), false);
+  data.prefs.showGitBranch = true;
+  await apply(page, data);
+  assert.equal(await pill.innerText(), data.git.ref);
+  await pill.hover();
+  assert.equal(await pop.isVisible(), true);
+  await pill.click();
+  await page.mouse.move(0, 0);
+  assert.equal(await pop.isVisible(), true);
+  assert.equal(await pop.locator('.dk-git-kind').innerText(), 'Worktree');
+  for (const value of [data.git.ref, data.git.path]) {
+    await pop.getByText(value, { exact: true }).click();
+    assert.equal(await page.evaluate(() => window.copied), value);
+  }
+  const resize = width => page.locator('.agy-composer-footer').evaluate((el, w) => { el.style.width = w + 'px'; }, width);
+  await resize(260);
+  await pill.waitFor({ state: 'hidden', timeout: 2000 });
+  assert.equal(await pop.isVisible(), false);
+  assert.equal(await page.locator('[data-k=pillCtx]').isVisible(), true);
+  await resize(700);
+  await pill.waitFor({ state: 'visible', timeout: 2000 });
+  data.git = { path: '/repo', ref: 'a'.repeat(40), detached: true, worktree: false };
+  await apply(page, data);
+  assert.equal(await pill.innerText(), 'aaaaaaaa');
+  await apply(page, { ...data, git: null });
+  assert.equal(await pill.isVisible(), false);
+});
+
 await test('Enhanced footer survives chat changes and new composers before the next sample', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());

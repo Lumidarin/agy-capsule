@@ -343,6 +343,7 @@ node --test "test/*.test.mjs"
 10. **感谢 @kj1534 ([PR #42](https://github.com/Lumidarin/agy-capsule/pull/42))**：修复用户目录或插件父目录含目录链接时的一键更新问题。
 11. **感谢 @ebrong ([PR #43](https://github.com/Lumidarin/agy-capsule/pull/43))**：为更新胶囊增加独立开关。
 12. **感谢 @legitimate-apps ([Issue #46](https://github.com/Lumidarin/agy-capsule/issues/46))**：在额度面板显示 Gemini 重置动态的建议。
+13. **感谢 @1130752682** 提供自定义字体下底栏错位的实测数据（[Issue #54](https://github.com/Lumidarin/agy-capsule/issues/54)），并定位切换对话时原生模型菜单闪现的原因，验证了修复思路（[Issue #55](https://github.com/Lumidarin/agy-capsule/issues/55)）。
 
 ### 第三方项目
 

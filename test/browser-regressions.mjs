@@ -1311,6 +1311,84 @@ await test('A newer injector takes over the same bundle and rejects an in-flight
   }
 });
 
+await test('Enhanced footer survives chat changes and new composers before the next sample', async t => {
+  const browser = await chromium.launch(launch);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const first = '11111111-1111-1111-1111-111111111111';
+  const second = '22222222-2222-2222-2222-222222222222';
+  await page.setContent('<main></main>');
+  await page.evaluate(first => {
+    window.mount = (id, label, replace) => {
+      let main = document.querySelector('main');
+      if (replace) {
+        const next = document.createElement('main');
+        main.replaceWith(next);
+        main = next;
+        main.className = 'animate-fade-in';
+        main.style.opacity = '0';
+      }
+      if (id) {
+        main.dataset.testid = 'conversation-view';
+        main.dataset.cascadeId = id;
+      } else main.dataset.mediaDropScope = '';
+      if (!main.firstChild) main.innerHTML = '<section data-testid="agent-input-box"><div class="agy-composer-footer" style="display:flex"><div style="display:flex;flex:1"><button data-testid="model-selector-trigger"></button></div><div>Send</div></div></section>';
+      const trigger = main.querySelector('button');
+      trigger.textContent = label;
+      const selectedModel = { label };
+      trigger.__reactFiber$fixture = { memoizedProps: { conversationId: id, placement: 'top',
+        modelOptions: [selectedModel], selectedModel, setSelectedModel() {} } };
+    };
+    mount(first, 'Gemini', false);
+  }, first);
+  await page.evaluate(buildRuntimeBundle(owner).code);
+  const data = snapshot();
+  Object.assign(data.prefs, { modelEffortPicker: true, showCacheHitInFooter: true, language: 'zh-CN',
+    fontFamily: 'custom', customLatinFont: 'Times New Roman', customCjkFont: 'Microsoft YaHei' });
+  data.cacheMissCount = 1;
+  await apply(page, data);
+  const picker = page.locator('[data-el="modelPicker"]');
+  const original = await picker.elementHandle();
+  const heights = await page.locator('[data-el="modelPicker"], [data-el="grpCtx"] > .dk-pill, [data-el="grpQuota"] > .dk-pill')
+    .evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
+  assert.equal(heights.length, 3);
+  assert.ok(heights.every(h => h > 0 && h === heights[0]));
+  // Measure the first digit only, so CJK fallback glyphs do not enlarge the range.
+  const digits = await page.locator('[data-k="pillCtx"], [data-k="pillCacheHitPct"], [data-k="pill5h"]')
+    .evaluateAll(els => els.map(el => {
+      const range = new Range();
+      range.setStart(el.firstChild, 0);
+      range.setEnd(el.firstChild, 1);
+      return range.getBoundingClientRect().bottom;
+    }));
+  assert.equal(digits.length, 3);
+  assert.ok(Math.max(...digits) - Math.min(...digits) < 1);
+
+  const switchChat = (id, label, replace) => page.evaluate(async args => {
+    mount(...args);
+    await new Promise(requestAnimationFrame);
+    const main = document.querySelector('main');
+    const root = main.querySelector('[data-agy-capsule-main]')?.shadowRoot;
+    const frame = [main.querySelector('button').offsetWidth, root?.querySelector('[data-el=modelPicker]')?.innerText,
+      root?.querySelector('[data-k=pillCtx]')?.innerText];
+    main.style.opacity = '1';
+    return frame;
+  }, [id, label, replace]);
+  assert.deepEqual(await switchChat(second, 'Claude', false), [0, 'Claude', '--%']);
+  assert.equal(await original.evaluate(el => el.isConnected), true);
+  const loaded = () => page.evaluate(owner => __agyCapsuleDeck.readState(owner).panes[0].loaded, owner);
+  assert.equal(await loaded(), false);
+  await apply(page, { ...data, contextTokens: 64000 });
+  assert.equal(await page.locator('[data-k="pillCtx"]').innerText(), '25%');
+  assert.deepEqual(await switchChat(first, 'Gemini', true), [0, 'Gemini', '50%']);
+  assert.equal(await loaded(), false);
+  assert.deepEqual(await switchChat(null, 'Flash', true), [0, 'Flash', '0%']);
+  data.prefs.modelEffortPicker = false;
+  await apply(page, data);
+  assert.equal(await picker.count(), 0);
+  assert.ok((await switchChat(second, 'Claude', true))[0] > 0);
+});
+
 await test('Model picker submits one host option and releases the native trigger', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());

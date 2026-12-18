@@ -333,6 +333,7 @@ Issues and pull requests are welcome. See the [contribution guide](./CONTRIBUTIN
 9. **Thanks to @ffainy ([Issue #36](https://github.com/Lumidarin/agy-capsule/issues/36))**: Suggesting quota JSON export for external desktop HUDs.
 10. **Thanks to @kj1534 ([PR #42](https://github.com/Lumidarin/agy-capsule/pull/42))**: Fixing one-click updates when the home or plugin parent directory contains a directory link.
 11. **Thanks to @ebrong ([PR #43](https://github.com/Lumidarin/agy-capsule/pull/43))**: Adding an independent update capsule switch.
+12. **Thanks to @1130752682** for measuring footer misalignment with custom fonts ([Issue #54](https://github.com/Lumidarin/agy-capsule/issues/54)) and tracking down and testing a fix for the native model picker flashing when switching chats ([Issue #55](https://github.com/Lumidarin/agy-capsule/issues/55)).
 
 ### Third-party projects
 

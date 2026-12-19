@@ -2630,6 +2630,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         { id: 'neon', label: 'Neon', baseName: 'Gemini 4 Neon' },
         { id: 'argon', label: 'Argon', baseName: 'Gemini 4 Argon' },
         { id: 'hydrogen', label: 'Hydrogen', baseName: 'Gemini 4 Hydrogen' },
+        { id: 'helium', label: 'Helium', baseName: 'Gemini 4 Helium' },
         { id: 'carbon', label: 'Carbon', baseName: 'Gemini 4 Carbon' },
         { id: 'flash', label: 'Flash', baseName: 'Gemini 3 Flash' },
         { id: 'claude', label: 'Claude', baseName: CLAUDE_MODELS[0] },

@@ -146,7 +146,8 @@ export function renderAgentEntry(slot, agents, ctx) {
         else st.setOpen?.(true);
       });
     }
-    if (st.tag.previousElementSibling !== ctx.button) ctx.button.after(st.tag);
+    const afterEl = ctx.anchor || ctx.button;
+    if (st.tag.previousElementSibling !== afterEl) afterEl.after(st.tag);
     st.tag.lastChild.textContent = agents.selected;
     if (composer?.dataset) composer.dataset.deckAgentTag = 'on';
     st.tag.setAttribute('aria-label', T.tag + ': ' + agents.selected);

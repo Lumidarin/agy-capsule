@@ -4,6 +4,64 @@ import { readAgentState, renderAgentEntry } from './agent_entry.mjs';
 
 // The desktop host owns the options and the selection. Re-read both from the
 // current button before writing; a retained composer may belong to another chat.
+export function resolveModelPanelLeft(buttonRect, composerRect, panelWidth, viewportWidth, margin = 6) {
+  const maxLeft = Math.max(margin, viewportWidth - panelWidth - margin);
+  const canSnapToComposer = Boolean(
+    composerRect && composerRect.width > 0
+    && buttonRect.left >= composerRect.left - 2
+    && buttonRect.left - composerRect.left < panelWidth,
+  );
+  const preferredLeft = canSnapToComposer ? composerRect.left : buttonRect.left;
+  return Math.round(Math.max(margin, Math.min(preferredLeft, maxLeft)));
+}
+
+export function collectPickerSizerSpecs(visibleGroups, { showOrchestrator = false, orchestrator = null, plannerGroups = null, effortMode = false } = {}) {
+  const tierRe = /^(.*?)\s*\((off|low|medium|high|extra|xhigh|max|minimal)(?:\s+thinking)?\)$/i;
+  const displayTier = tier => tier?.toLowerCase() === 'xhigh' ? 'Extra High' : tier;
+  const plannerMultiTier = new Map();
+  for (const planner of plannerGroups || []) {
+    plannerMultiTier.set(planner.name, Boolean(planner.isMultiTier));
+  }
+  const specs = [];
+  const seen = new Set();
+  const push = (name, effort, orch, bold) => {
+    const key = `${orch ? 1 : 0}\0${bold ? 1 : 0}\0${name}\0${effort}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    specs.push({ name, effort, orch, bold });
+  };
+  for (const group of visibleGroups || []) {
+    if (!group || group.disabled) continue;
+    if (group.planners) {
+      for (const planner of group.planners) {
+        for (const item of planner.items || []) {
+          push(planner.name, item.tier ? ' ' + displayTier(item.tier) : '', true, Boolean(effortMode && planner.isMultiTier));
+        }
+      }
+      continue;
+    }
+    if (group.isMultiTier) {
+      for (const item of group.items || []) {
+        push(group.name, item.tier ? ' ' + item.tier : '', false, Boolean(effortMode));
+        if (showOrchestrator && orchestrator?.targets?.[item.label]) {
+          push(group.name, item.tier ? ' ' + displayTier(item.tier) : '', true, Boolean(effortMode && plannerMultiTier.get(group.name)));
+        }
+      }
+      continue;
+    }
+    const item = group.items?.[0];
+    if (!item) continue;
+    const match = tierRe.exec(item.label);
+    const name = match ? match[1].trim() : item.label;
+    const effort = match ? ' ' + match[2] : '';
+    push(name, effort, false, false);
+    if (showOrchestrator && orchestrator?.targets?.[item.label]) {
+      push(name, match ? ' ' + displayTier(match[2]) : '', true, Boolean(effortMode && plannerMultiTier.get(name)));
+    }
+  }
+  return specs;
+}
+
 export function resolveInheritedLabel(groupItems, selectedLabel) {
   if (!Array.isArray(groupItems) || !groupItems.length) return null;
   if (groupItems.some(item => item.label === selectedLabel)) return selectedLabel;
@@ -257,10 +315,14 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
   const SVG_CHEV = '<svg class="dk-mp-chev" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z"/></svg>';
   const SVG_DOWN = '<svg class="dk-mp-down" width="14" height="14" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M480-357.85L253.85-584L296-626.15l184,184l184-184L706.15-584L480-357.85Z"/></svg>';
 
+  const slot = document.createElement('span');
+  slot.className = 'dk-mp-slot';
+  slot.dataset.el = 'modelPickerSlot';
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'dk-pill';
   button.dataset.el = 'modelPicker';
+  slot.append(button);
   const panel = document.createElement('div');
   panel.className = 'dk-model-options';
   panel.popover = 'auto';
@@ -290,7 +352,7 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
   agentSlot.className = 'dk-agent-slot';
   agentSlot.hidden = true;
   panel.append(agentSlot, options, orchestratorControl.element, status, sub, tiers, tip);
-  root.prepend(button, panel);
+  root.prepend(slot, panel);
   button.popoverTargetElement = panel;
 
   const tierOrder = { off: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, extra: 6, max: 7 };
@@ -364,7 +426,7 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
     el.insertAdjacentHTML('beforeend', SVG_DOWN);
   };
 
-  let signature, pending = null, expiry;
+  let signature, sizerSignature, pending = null, expiry;
   let queuedEffort = null;
   let currentCaption = resolveCaption(labels);
   let currentUnconfirmed = resolveUnconfirmed(labels);
@@ -681,8 +743,8 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
       close();
       orchestratorControl.dispose();
       effortBar?.setOpen(false);
-      try { renderAgentEntry(agentSlot, null, { panel, button, footer, zh: false }); } catch {}
-      button.remove();
+      try { renderAgentEntry(agentSlot, null, { panel, button, anchor: slot, footer, zh: false }); } catch {}
+      slot.remove();
       panel.remove();
       trigger.removeAttribute('data-deck-model-bubble');
       root.style.marginLeft = '6px';
@@ -736,7 +798,7 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
 
       // The custom-agent entry sits above the model list and only exists when the host offers custom agents.
       // Follow the plugin's own UI language (the caption is localized), not the host page's.
-      const agentCtx = { panel, button, footer, zh: /[\u4e00-\u9fff]/.test(currentCaption) };
+      const agentCtx = { panel, button, anchor: slot, footer, zh: /[\u4e00-\u9fff]/.test(currentCaption) };
       const agents = next.agents && {
         ...next.agents,
         choose(name) {
@@ -835,6 +897,37 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
       const modelGroups = !showOrchestrator ? groups : groups.filter(group => !group.planners);
       const filtered = modelGroups.filter(group => !hiddenSet.has(group.familyName));
       const visibleGroups = filtered.length > 0 ? filtered : modelGroups;
+      const plannerGroups = groups.find(group => group.planners)?.planners || null;
+      const sizerSpecs = collectPickerSizerSpecs(visibleGroups, {
+        showOrchestrator,
+        orchestrator: next.orchestrator,
+        plannerGroups,
+        effortMode: Boolean(currentEffortCaption),
+      });
+      const nextSizerKey = JSON.stringify(sizerSpecs);
+      if (nextSizerKey !== sizerSignature) {
+        sizerSignature = nextSizerKey;
+        for (const old of slot.querySelectorAll(':scope > .dk-mp-sizer')) old.remove();
+        for (const spec of sizerSpecs) {
+          const sizer = document.createElement('span');
+          sizer.className = 'dk-mp-sizer';
+          sizer.setAttribute('aria-hidden', 'true');
+          if (spec.orch) sizer.dataset.orch = '1';
+          const text = document.createElement('span');
+          text.className = 'dk-mp-sizer-text';
+          const nameSpan = document.createElement('span');
+          nameSpan.dataset.sizeName = spec.name;
+          text.append(nameSpan);
+          if (spec.effort) {
+            const effortSpan = document.createElement('span');
+            effortSpan.dataset.sizeEffort = spec.effort;
+            if (spec.bold) effortSpan.dataset.bold = 'true';
+            text.append(effortSpan);
+          }
+          sizer.append(text);
+          slot.append(sizer);
+        }
+      }
 
       const appendBadge = (container, group) => {
         if (currentHideTags || !group.tagTitle) return;
@@ -1015,8 +1108,9 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
     if (measured > 0) lastPanelWidth = measured;
     const maxWidth = Math.max(0, innerWidth - 12);
     const panelWidth = Math.min(measured || lastPanelWidth || (panel.dataset.effortMode === 'true' ? 228 : 200), maxWidth);
-    const centeredLeft = rect.left + (rect.width - panelWidth) / 2;
-    panel.style.left = Math.round(Math.max(6, Math.min(centeredLeft, innerWidth - panelWidth - 6))) + 'px';
+    const anchorBox = footer.closest?.('[data-testid="agent-input-box"]') || footer.closest?.('.agy-composer-footer');
+    const composerRect = anchorBox?.getBoundingClientRect?.() || null;
+    panel.style.left = resolveModelPanelLeft(rect, composerRect, panelWidth, innerWidth) + 'px';
     panel.style.bottom = Math.round(Math.max(6, innerHeight - rect.top + 6)) + 'px';
     panel.style.maxHeight = Math.round(Math.max(48, rect.top - 12)) + 'px';
   }

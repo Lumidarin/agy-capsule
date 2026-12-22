@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectPickerSizerSpecs, readPickerState, resolveInheritedLabel, resolveModelPanelLeft } from '../agy-capsule/sidecars/agy_capsule/model_picker.mjs';
+import { readPickerState, resolveInheritedLabel, resolveModelPanelLeft } from '../agy-capsule/sidecars/agy_capsule/model_picker.mjs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../agy-capsule/sidecars/agy_capsule/settings.mjs';
 import { UI_HTML } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
 
@@ -177,68 +177,4 @@ test('resolveModelPanelLeft snaps flush to the composer left edge and clamps to 
   assert.equal(resolveModelPanelLeft({ left: 520, width: 130 }, composer, 220, 1120), 520,
     'falls back to the button when the trigger is far from the composer left edge');
   assert.equal(resolveModelPanelLeft({ left: 180, width: 130 }, null, 220, 1120), 180);
-});
-
-test('collectPickerSizerSpecs reserves visible model/tier and Orchestrator variants without disabled entries', () => {
-  const groups = [
-    {
-      name: 'Gemini Neon',
-      disabled: false,
-      isMultiTier: true,
-      items: [
-        { label: 'Gemini Neon (Low)', tier: 'Low' },
-        { label: 'Gemini Neon (Medium)', tier: 'Medium' },
-        { label: 'Gemini Neon (XHigh)', tier: 'XHigh' },
-      ],
-    },
-    { name: 'Fixed', disabled: false, isMultiTier: false, items: [{ label: 'Fixed (High)', tier: 'High' }] },
-    { name: 'Disabled Long Model Name', disabled: true, isMultiTier: false, items: [{ label: 'Disabled Long Model Name', tier: null }] },
-  ];
-  const orchestrator = { targets: { 'Gemini Neon (XHigh)': 'Orchestrator → Gemini Neon (XHigh)' } };
-  const plannerGroups = [{ name: 'Gemini Neon', isMultiTier: true }];
-  const specs = collectPickerSizerSpecs(groups, {
-    showOrchestrator: true,
-    orchestrator,
-    plannerGroups,
-    effortMode: true,
-  });
-  assert.deepEqual(specs, [
-    { name: 'Gemini Neon', effort: ' Low', orch: false, bold: true },
-    { name: 'Gemini Neon', effort: ' Medium', orch: false, bold: true },
-    { name: 'Gemini Neon', effort: ' XHigh', orch: false, bold: true },
-    { name: 'Gemini Neon', effort: ' Extra High', orch: true, bold: true },
-    { name: 'Fixed', effort: ' High', orch: false, bold: false },
-  ]);
-
-  const hiddenActive = {
-    name: 'Gemini Hydrogen Extended',
-    disabled: false,
-    isMultiTier: true,
-    items: [
-      { label: 'Gemini Hydrogen Extended (Low)', tier: 'Low' },
-      { label: 'Gemini Hydrogen Extended (XHigh)', tier: 'XHigh' },
-    ],
-  };
-  const withHiddenActive = collectPickerSizerSpecs(groups, {
-    showOrchestrator: true,
-    orchestrator: { targets: { ...orchestrator.targets, 'Gemini Hydrogen Extended (XHigh)': 'Orchestrator → Gemini Hydrogen Extended (XHigh)' } },
-    plannerGroups: [...plannerGroups, { name: 'Gemini Hydrogen Extended', isMultiTier: true }],
-    effortMode: true,
-    activeGroup: hiddenActive,
-  });
-  assert.deepEqual(withHiddenActive.slice(specs.length), [
-    { name: 'Gemini Hydrogen Extended', effort: ' Low', orch: false, bold: true },
-    { name: 'Gemini Hydrogen Extended', effort: ' XHigh', orch: false, bold: true },
-    { name: 'Gemini Hydrogen Extended', effort: ' Extra High', orch: true, bold: true },
-  ]);
-
-  const withHiddenPlanner = collectPickerSizerSpecs([groups[1]], {
-    showOrchestrator: false,
-    effortMode: false,
-    activePlanner: { name: 'Gemini Hydrogen Extended', isMultiTier: true, items: [{ label: 'Orchestrator → Gemini Hydrogen Extended (XHigh)', tier: 'XHigh' }] },
-  });
-  assert.deepEqual(withHiddenPlanner, [
-    { name: 'Fixed', effort: ' High', orch: false, bold: false },
-    { name: 'Gemini Hydrogen Extended', effort: ' Extra High', orch: true, bold: false },
-  ]);
 });

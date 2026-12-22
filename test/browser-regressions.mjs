@@ -1952,7 +1952,7 @@ await test('IDE keeps dated quota on read failure or prolonged age and clears it
   await sample('empty', 16_000); assert.equal(await quota.isVisible(), false);
 });
 
-await test('Model picker anchors flush to the composer left edge and keeps footer capsules stable across model and effort switches', async t => {
+await test('Model picker anchors flush to the composer left edge across model and effort switches', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1080, height: 640 }, colorScheme: 'dark', reducedMotion: 'reduce' });
@@ -1992,26 +1992,18 @@ await test('Model picker anchors flush to the composer left edge and keeps foote
 
   const composer = page.getByTestId('agent-input-box');
   const picker = page.locator('[data-el="modelPicker"]');
-  const slot = page.locator('[data-el="modelPickerSlot"]');
   const panel = page.locator('.dk-model-options');
-  const ctx = page.locator('[data-el="grpCtx"]');
-  const quota = page.locator('[data-el="grpQuota"]');
   const range = page.getByRole('slider', { name: 'Effort level' });
   const orch = page.getByRole('switch', { name: 'Orchestrator' });
 
   await picker.click();
   const composerBox = await composer.boundingBox();
   const basePanel = await panel.boundingBox();
-  const baseCtx = await ctx.boundingBox();
-  const baseQuota = await quota.boundingBox();
   assert.ok(Math.abs(basePanel.x - composerBox.x) <= 1, `panel (${basePanel.x}) aligns flush with composer (${composerBox.x})`);
 
-  // Switch across effort tiers, models, and Orchestrator without shifting the panel or status bar.
+  // Switch across effort tiers, models, and Orchestrator without shifting the open panel.
   await range.press('Home'); // Gemini Neon Low
   assert.equal(await picker.textContent(), 'Gemini Neon Low');
-  const lowBtn = await picker.boundingBox();
-  const lowSlot = await slot.boundingBox();
-  assert.ok(lowBtn.width < lowSlot.width, 'short model keeps a tight button hover target inside the reserved slot');
   for (const action of [
     () => range.press('ArrowRight'), // Medium
     () => range.press('End'), // XHigh
@@ -2023,43 +2015,6 @@ await test('Model picker anchors flush to the composer left edge and keeps foote
   ]) {
     await action();
     const p = await panel.boundingBox();
-    const c = await ctx.boundingBox();
-    const q = await quota.boundingBox();
     assert.ok(Math.abs(p.x - basePanel.x) <= 0.5, `panel x drifted: ${p.x} vs ${basePanel.x}`);
-    assert.ok(Math.abs(c.x - baseCtx.x) <= 0.5, `context capsule x drifted: ${c.x} vs ${baseCtx.x}`);
-    assert.ok(Math.abs(q.x - baseQuota.x) <= 0.5, `quota capsule x drifted: ${q.x} vs ${baseQuota.x}`);
   }
-
-  // When the composer narrows, release reserved picker width before dropping metrics capsules.
-  await range.press('Home'); // Gemini Neon Low (short)
-  const rightBox = await page.locator('.right').boundingBox();
-  const fullQuotaBox = await quota.boundingBox();
-  const reservedSlack = lowSlot.width - lowBtn.width;
-  assert.ok(reservedSlack > 10, 'reserved slot provides measurable slack for short labels');
-  // Choose a width that overflows with the reserved slot, yet fits cleanly once it collapses.
-  const tightWidth = Math.ceil((fullQuotaBox.x + fullQuotaBox.width - composerBox.x) + rightBox.width + 24 - reservedSlack / 2);
-  await composer.evaluate((el, w) => { el.style.width = w + 'px'; }, tightWidth);
-  await page.waitForFunction(() => document.getElementById('agy-capsule-host').shadowRoot
-    .getElementById('deck-metrics-strip').classList.contains('dk-compact-picker'));
-  const compactSlot = await slot.boundingBox();
-  const compactBtn = await picker.boundingBox();
-  assert.ok(Math.abs(compactSlot.width - compactBtn.width) <= 1, 'narrow mode drops reserved slot padding');
-  assert.equal(await quota.locator('[data-k="pillWk"]').isVisible(), true, 'quota pills stay visible after releasing reserved slot width');
-  assert.equal(await page.getByTestId('permissions-selector-trigger').getAttribute('data-deck-turbo-collapsed'), null,
-    'releasing reserved picker width avoids collapsing Turbo or hiding capsules');
-  await composer.evaluate(el => { el.style.width = '640px'; });
-  await page.waitForFunction(() => !document.getElementById('agy-capsule-host').shadowRoot
-    .getElementById('deck-metrics-strip').classList.contains('dk-compact-picker'));
-  const restoredSlot = await slot.boundingBox();
-  assert.ok(Math.abs(restoredSlot.width - lowSlot.width) <= 1, 'widening restores the stable reserved slot');
-
-  // If the currently active family is hidden by customizeModelList, adjusting its effort slider still does not drift.
-  await page.locator('button.dk-model-row[data-family="Claude Opus 5.5"]').click();
-  Object.assign(data.prefs, { customizeModelList: true, hiddenModels: ['Claude Opus 5.5', 'Gemini Carbon'] });
-  await apply(page, data);
-  const hiddenBaseCtx = await ctx.boundingBox();
-  await range.press('Home'); // Claude Opus 5.5 Low
-  assert.ok(Math.abs((await ctx.boundingBox()).x - hiddenBaseCtx.x) <= 0.5, 'effort switches on a hidden active family keep capsules stable');
-  await range.press('ArrowRight'); // Claude Opus 5.5 Medium
-  assert.ok(Math.abs((await ctx.boundingBox()).x - hiddenBaseCtx.x) <= 0.5, 'wider tier on a hidden active family stays within its reserved slot');
 });

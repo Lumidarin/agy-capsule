@@ -6,7 +6,7 @@ import { loopbackFetch } from './loopback_fetch.mjs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
-import { readPickerState, resolveInheritedLabel, syncModelPicker } from './model_picker.mjs';
+import { collectPickerSizerSpecs, readPickerState, resolveInheritedLabel, resolveModelPanelLeft, syncModelPicker } from './model_picker.mjs';
 import { AGENT_ENTRY_CSS, readAgentState, renderAgentEntry } from './agent_entry.mjs';
 import { createMotionThemes, motionThemes } from './motion_themes.mjs';
 import { EFFORT_BAR_CSS, effortEffects, mountEffortBar, mountOrchestratorSwitch } from './effort_bar.mjs';
@@ -246,11 +246,11 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   if (host.getAttribute('translate') !== 'no') host.setAttribute('translate', 'no');
 
   // Upgrade or initialize DOM structure in-place
-  if (root.getAttribute('data-deck-ver') !== '157') {
+  if (root.getAttribute('data-deck-ver') !== '158') {
     release(root);
     root._pinnedGroup = null;
     root.removeAttribute('data-pinned');
-    root.setAttribute('data-deck-ver', '157');
+    root.setAttribute('data-deck-ver', '158');
     root._speedActivity = null;
     root._motionPrev = null;
     root.style.cssText = [
@@ -276,6 +276,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     root.innerHTML = `
       <style>
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"],
+        #deck-metrics-strip .dk-mp-sizer,
         .dk-model-options,
         .dk-model-sub,
         .dk-model-tiers,
@@ -284,6 +285,44 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
           font-size: 12px; font-weight: 350; line-height: 16px;
           font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
           -webkit-font-smoothing: auto;
+        }
+        #deck-metrics-strip .dk-mp-slot {
+          display: inline-grid; align-items: center; justify-items: start;
+          margin-right: 6px; flex-shrink: 0;
+        }
+        #deck-metrics-strip .dk-mp-slot > button.dk-pill[data-el="modelPicker"] {
+          grid-area: 1 / 1; margin-right: 0;
+        }
+        #deck-metrics-strip .dk-mp-sizer {
+          grid-area: 1 / 1; visibility: hidden; pointer-events: none;
+          height: 0; overflow: hidden;
+          display: inline-flex; align-items: center; gap: 4px;
+          max-width: 18em; padding: 0 4px 0 6px; white-space: nowrap;
+        }
+        #deck-metrics-strip .dk-mp-sizer[data-orch="1"]::before {
+          content: ""; width: 13px; flex-shrink: 0;
+        }
+        #deck-metrics-strip .dk-mp-sizer::after {
+          content: ""; width: 14px; flex-shrink: 0;
+        }
+        #deck-metrics-strip .dk-mp-sizer-text {
+          min-width: 0; overflow: hidden; white-space: nowrap;
+        }
+        #deck-metrics-strip .dk-mp-sizer [data-size-name]::before {
+          content: attr(data-size-name);
+        }
+        #deck-metrics-strip .dk-mp-sizer [data-size-effort]::before {
+          content: attr(data-size-effort);
+        }
+        #deck-metrics-strip .dk-mp-sizer [data-size-effort][data-bold="true"] {
+          font-weight: 600;
+        }
+        #deck-metrics-strip.dk-compact-picker .dk-mp-sizer,
+        #deck-metrics-strip:has(> .dk-vscode-row) .dk-mp-sizer {
+          display: none;
+        }
+        #deck-metrics-strip:has(> .dk-vscode-row) .dk-mp-slot {
+          display: contents;
         }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] {
           display: inline-flex; align-items: center; gap: 4px;
@@ -2444,9 +2483,11 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     const compactCls = root.dataset.preferWkOnly === '1' ? 'dk-hide-5h' : 'dk-hide-wk';
     const modeClasses = ['dk-hide-speed', 'dk-hide-usage', 'dk-hide-wk', 'dk-hide-5h', 'dk-hide-qval', 'dk-hide-cval', 'dk-hide-quota', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-ctx', 'dk-hide-all'];
     const terse = [compactCls, 'dk-hide-usage', 'dk-hide-qval', 'dk-hide-error-label', 'dk-hide-update-label', 'dk-hide-cval'];
+    const pickerSteps = root.querySelector('.dk-mp-sizer') ? [true] : [];
     const gitSteps = grpGit && !grpGit.hidden ? ['short', 'icon', 'hidden'] : [];
     const modes = [
       { classes: [], compress: '' },
+      ...pickerSteps.map(() => ({ classes: [], compress: '' })),
       ...gitSteps.map(git => ({ classes: [], compress: '', git })),
       ...(showPillCacheHit ? [{ classes: [], compress: '' }] : []),
       // After dropping the cache rate, collapse the native Turbo selector to its shield.
@@ -2466,8 +2507,9 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     ];
 
     for (const [modeIndex, mode] of modes.entries()) {
-      if (gitSteps.length) root.dataset.gitFit = mode.git || (modeIndex ? 'hidden' : 'full');
-      const step = modeIndex - gitSteps.length;
+      root.classList.toggle('dk-compact-picker', pickerSteps.length > 0 && modeIndex > 0);
+      if (gitSteps.length) root.dataset.gitFit = mode.git || (modeIndex <= pickerSteps.length ? 'full' : 'hidden');
+      const step = modeIndex - pickerSteps.length - gitSteps.length;
       root.classList.toggle('dk-hide-cache-hit', showPillCacheHit && step > 0);
       if (turbo) {
         if (step > (showPillCacheHit ? 1 : 0)) turbo.setAttribute('data-deck-turbo-collapsed', 'true');
@@ -3321,7 +3363,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
 }
 
 export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling, vscodeSidebar = false) {
-  const functions = [toView, resetHeader, createUsagePresentation, createQuotaHistoryPresentation, usageChartOptions, usageChartPicker, findMainFooters, findFooterLeft, conversationIdOf, readConversationState, readCompactionEstimate, conversationFolder, findSubagentAnchors, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
+  const functions = [toView, resetHeader, createUsagePresentation, createQuotaHistoryPresentation, usageChartOptions, usageChartPicker, findMainFooters, findFooterLeft, conversationIdOf, readConversationState, readCompactionEstimate, conversationFolder, findSubagentAnchors, resolveModelPanelLeft, collectPickerSizerSpecs, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
   const effortBar = `const QUOTA_HISTORY_CSS=${JSON.stringify(QUOTA_HISTORY_CSS)};const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).update(String(vscodeSidebar)).digest('hex').slice(0, 16);

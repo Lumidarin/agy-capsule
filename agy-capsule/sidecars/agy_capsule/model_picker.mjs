@@ -15,7 +15,14 @@ export function resolveModelPanelLeft(buttonRect, composerRect, panelWidth, view
   return Math.round(Math.max(margin, Math.min(preferredLeft, maxLeft)));
 }
 
-export function collectPickerSizerSpecs(visibleGroups, { showOrchestrator = false, orchestrator = null, plannerGroups = null, effortMode = false } = {}) {
+export function collectPickerSizerSpecs(visibleGroups, {
+  showOrchestrator = false,
+  orchestrator = null,
+  plannerGroups = null,
+  effortMode = false,
+  activeGroup = null,
+  activePlanner = null,
+} = {}) {
   const tierRe = /^(.*?)\s*\((off|low|medium|high|extra|xhigh|max|minimal)(?:\s+thinking)?\)$/i;
   const displayTier = tier => tier?.toLowerCase() === 'xhigh' ? 'Extra High' : tier;
   const plannerMultiTier = new Map();
@@ -30,15 +37,16 @@ export function collectPickerSizerSpecs(visibleGroups, { showOrchestrator = fals
     seen.add(key);
     specs.push({ name, effort, orch, bold });
   };
-  for (const group of visibleGroups || []) {
-    if (!group || group.disabled) continue;
+  const addPlanner = planner => {
+    for (const item of planner?.items || []) {
+      push(planner.name, item.tier ? ' ' + displayTier(item.tier) : '', true, Boolean(effortMode && planner.isMultiTier));
+    }
+  };
+  const addGroup = group => {
+    if (!group || group.disabled) return;
     if (group.planners) {
-      for (const planner of group.planners) {
-        for (const item of planner.items || []) {
-          push(planner.name, item.tier ? ' ' + displayTier(item.tier) : '', true, Boolean(effortMode && planner.isMultiTier));
-        }
-      }
-      continue;
+      for (const planner of group.planners) addPlanner(planner);
+      return;
     }
     if (group.isMultiTier) {
       for (const item of group.items || []) {
@@ -47,10 +55,10 @@ export function collectPickerSizerSpecs(visibleGroups, { showOrchestrator = fals
           push(group.name, item.tier ? ' ' + displayTier(item.tier) : '', true, Boolean(effortMode && plannerMultiTier.get(group.name)));
         }
       }
-      continue;
+      return;
     }
     const item = group.items?.[0];
-    if (!item) continue;
+    if (!item) return;
     const match = tierRe.exec(item.label);
     const name = match ? match[1].trim() : item.label;
     const effort = match ? ' ' + match[2] : '';
@@ -58,7 +66,10 @@ export function collectPickerSizerSpecs(visibleGroups, { showOrchestrator = fals
     if (showOrchestrator && orchestrator?.targets?.[item.label]) {
       push(name, match ? ' ' + displayTier(match[2]) : '', true, Boolean(effortMode && plannerMultiTier.get(name)));
     }
-  }
+  };
+  for (const group of visibleGroups || []) addGroup(group);
+  addGroup(activeGroup);
+  if (activePlanner) addPlanner(activePlanner);
   return specs;
 }
 
@@ -898,11 +909,16 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
       const filtered = modelGroups.filter(group => !hiddenSet.has(group.familyName));
       const visibleGroups = filtered.length > 0 ? filtered : modelGroups;
       const plannerGroups = groups.find(group => group.planners)?.planners || null;
+      const activeGroup = selectedInList
+        ? groups.find(group => !group.planners && group.items.some(item => item.label === selectedInList))
+        : null;
       const sizerSpecs = collectPickerSizerSpecs(visibleGroups, {
         showOrchestrator,
         orchestrator: next.orchestrator,
         plannerGroups,
         effortMode: Boolean(currentEffortCaption),
+        activeGroup,
+        activePlanner: activePlanner || null,
       });
       const nextSizerKey = JSON.stringify(sizerSpecs);
       if (nextSizerKey !== sizerSignature) {

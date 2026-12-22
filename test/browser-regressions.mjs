@@ -2052,4 +2052,14 @@ await test('Model picker anchors flush to the composer left edge and keeps foote
     .getElementById('deck-metrics-strip').classList.contains('dk-compact-picker'));
   const restoredSlot = await slot.boundingBox();
   assert.ok(Math.abs(restoredSlot.width - lowSlot.width) <= 1, 'widening restores the stable reserved slot');
+
+  // If the currently active family is hidden by customizeModelList, adjusting its effort slider still does not drift.
+  await page.locator('button.dk-model-row[data-family="Claude Opus 5.5"]').click();
+  Object.assign(data.prefs, { customizeModelList: true, hiddenModels: ['Claude Opus 5.5', 'Gemini Carbon'] });
+  await apply(page, data);
+  const hiddenBaseCtx = await ctx.boundingBox();
+  await range.press('Home'); // Claude Opus 5.5 Low
+  assert.ok(Math.abs((await ctx.boundingBox()).x - hiddenBaseCtx.x) <= 0.5, 'effort switches on a hidden active family keep capsules stable');
+  await range.press('ArrowRight'); // Claude Opus 5.5 Medium
+  assert.ok(Math.abs((await ctx.boundingBox()).x - hiddenBaseCtx.x) <= 0.5, 'wider tier on a hidden active family stays within its reserved slot');
 });

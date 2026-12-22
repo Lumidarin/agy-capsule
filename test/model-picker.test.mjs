@@ -209,4 +209,36 @@ test('collectPickerSizerSpecs reserves visible model/tier and Orchestrator varia
     { name: 'Gemini Neon', effort: ' Extra High', orch: true, bold: true },
     { name: 'Fixed', effort: ' High', orch: false, bold: false },
   ]);
+
+  const hiddenActive = {
+    name: 'Gemini Hydrogen Extended',
+    disabled: false,
+    isMultiTier: true,
+    items: [
+      { label: 'Gemini Hydrogen Extended (Low)', tier: 'Low' },
+      { label: 'Gemini Hydrogen Extended (XHigh)', tier: 'XHigh' },
+    ],
+  };
+  const withHiddenActive = collectPickerSizerSpecs(groups, {
+    showOrchestrator: true,
+    orchestrator: { targets: { ...orchestrator.targets, 'Gemini Hydrogen Extended (XHigh)': 'Orchestrator → Gemini Hydrogen Extended (XHigh)' } },
+    plannerGroups: [...plannerGroups, { name: 'Gemini Hydrogen Extended', isMultiTier: true }],
+    effortMode: true,
+    activeGroup: hiddenActive,
+  });
+  assert.deepEqual(withHiddenActive.slice(specs.length), [
+    { name: 'Gemini Hydrogen Extended', effort: ' Low', orch: false, bold: true },
+    { name: 'Gemini Hydrogen Extended', effort: ' XHigh', orch: false, bold: true },
+    { name: 'Gemini Hydrogen Extended', effort: ' Extra High', orch: true, bold: true },
+  ]);
+
+  const withHiddenPlanner = collectPickerSizerSpecs([groups[1]], {
+    showOrchestrator: false,
+    effortMode: false,
+    activePlanner: { name: 'Gemini Hydrogen Extended', isMultiTier: true, items: [{ label: 'Orchestrator → Gemini Hydrogen Extended (XHigh)', tier: 'XHigh' }] },
+  });
+  assert.deepEqual(withHiddenPlanner, [
+    { name: 'Fixed', effort: ' High', orch: false, bold: false },
+    { name: 'Gemini Hydrogen Extended', effort: ' Extra High', orch: true, bold: false },
+  ]);
 });

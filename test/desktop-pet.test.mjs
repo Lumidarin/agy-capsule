@@ -1,8 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { createDesktopPet, desktopPetTurnState } from '../agy-capsule/sidecars/agy_capsule/desktop_pet.mjs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../agy-capsule/sidecars/agy_capsule/settings.mjs';
 
@@ -94,4 +100,168 @@ test('pet targets the displayed project, tracks its new chat, and closes with th
   assert.equal(child.stdin.writableEnded, true);
   action({ action: 'send', projectId: 'project-b', message: 'window closed' });
   assert.equal(sends.length, 1);
+});
+
+const petAssetsScript = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/pet-assets.ps1', import.meta.url));
+
+function makeSolidPng(width, height, rgba = [0, 0, 0, 255]) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = buf => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, 'ascii');
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // 8-bit depth
+  ihdr[9] = 6; // RGBA
+  const row = Buffer.alloc(1 + width * 4);
+  for (let x = 0; x < width; x++) {
+    row[1 + x * 4] = rgba[0];
+    row[2 + x * 4] = rgba[1];
+    row[3 + x * 4] = rgba[2];
+    row[4 + x * 4] = rgba[3];
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function runPetAssetsProbe(psBody, envExtra = {}) {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    `. '${petAssetsScript.replaceAll("'", "''")}'`,
+    psBody,
+  ].join('\n');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+    env: { ...process.env, ...envExtra },
+    encoding: 'utf8',
+  });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  return JSON.parse(res.stdout.trim());
+}
+
+test('Windows desktop pet resolves user overrides safely and falls back on missing or invalid files', { skip: process.platform !== 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy pet #1 [test] '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const builtin = join(root, 'builtin');
+  const custom = join(root, '.gemini', 'config', 'agy-capsule', 'desktop-pet');
+  mkdirSync(builtin, { recursive: true });
+
+  const validAtlas = makeSolidPng(1536, 2288, [64, 128, 255, 255]);
+  const wrongSizeAtlas = makeSolidPng(64, 64, [255, 0, 0, 255]);
+  const frameIdle = makeSolidPng(16, 16, [10, 20, 30, 255]);
+  const frameCustom = makeSolidPng(32, 32, [40, 50, 60, 255]);
+
+  writeFileSync(join(builtin, 'gemini-argon-v2.png'), validAtlas);
+  writeFileSync(join(builtin, 'idle.png'), frameIdle);
+  writeFileSync(join(builtin, 'failed.png'), frameIdle);
+
+  const probe = (customDirArg) => runPetAssetsProbe(`
+    $customDir = Get-CustomDesktopPetDirectory
+    $res = Resolve-DesktopPetAssets -BuiltinDir '${builtin.replaceAll("'", "''")}' -CustomDir ${customDirArg}
+    $failedFrames = @()
+    foreach ($d in $res.FrameDirs) {
+      $failedFrames = @(Read-StateFrames $d 'failed')
+      if ($failedFrames.Count -gt 0) { break }
+    }
+    $runningFrames = @()
+    foreach ($d in $res.FrameDirs) {
+      $runningFrames = @(Read-StateFrames $d 'running')
+      if ($runningFrames.Count -gt 0) { break }
+    }
+    [pscustomobject]@{
+      customDir = $customDir
+      mode = $res.Mode
+      atlasPath = $res.AtlasPath
+      atlasW = if ($res.Atlas) { $res.Atlas.PixelWidth } else { 0 }
+      atlasH = if ($res.Atlas) { $res.Atlas.PixelHeight } else { 0 }
+      failedCount = $failedFrames.Count
+      failedW = if ($failedFrames.Count -gt 0) { $failedFrames[0].PixelWidth } else { 0 }
+      runningCount = $runningFrames.Count
+      runningW = if ($runningFrames.Count -gt 0) { $runningFrames[0].PixelWidth } else { 0 }
+    } | ConvertTo-Json -Compress
+  `, { USERPROFILE: root });
+
+  // 1. No custom directory -> built-in Pets v2 atlas (also verifies path with '#', spaces, and brackets).
+  const rDefault = probe('$customDir');
+  assert.equal(rDefault.customDir, custom);
+  assert.equal(rDefault.mode, 'atlas');
+  assert.equal(rDefault.atlasPath, join(builtin, 'gemini-argon-v2.png'));
+  assert.equal(rDefault.atlasW, 1536);
+  assert.equal(rDefault.atlasH, 2288);
+
+  // 2. Empty custom directory -> built-in atlas.
+  mkdirSync(custom, { recursive: true });
+  assert.equal(probe('$customDir').atlasPath, join(builtin, 'gemini-argon-v2.png'));
+
+  // 3. Corrupt or wrong-sized custom atlas -> safely falls back to built-in atlas.
+  writeFileSync(join(custom, 'atlas.png'), wrongSizeAtlas);
+  writeFileSync(join(custom, 'gemini-argon-v2.png'), Buffer.from('not a png'));
+  const rBadAtlas = probe('$customDir');
+  assert.equal(rBadAtlas.mode, 'atlas');
+  assert.equal(rBadAtlas.atlasPath, join(builtin, 'gemini-argon-v2.png'));
+
+  // 4. Valid custom gemini-argon-v2.png overrides built-in when atlas.png is invalid.
+  writeFileSync(join(custom, 'gemini-argon-v2.png'), validAtlas);
+  const rCustomLegacyName = probe('$customDir');
+  assert.equal(rCustomLegacyName.mode, 'atlas');
+  assert.equal(rCustomLegacyName.atlasPath, join(custom, 'gemini-argon-v2.png'));
+
+  // 5. Valid custom atlas.png takes priority over custom gemini-argon-v2.png, and stays unlocked on disk.
+  writeFileSync(join(custom, 'atlas.png'), validAtlas);
+  const rCustomAtlas = probe('$customDir');
+  assert.equal(rCustomAtlas.mode, 'atlas');
+  assert.equal(rCustomAtlas.atlasPath, join(custom, 'atlas.png'));
+  // Overwriting and deleting immediately proves Read-Frame does not lock the file.
+  writeFileSync(join(custom, 'atlas.png'), validAtlas);
+  unlinkSync(join(custom, 'atlas.png'));
+  unlinkSync(join(custom, 'gemini-argon-v2.png'));
+
+  // 6. Corrupt custom legacy frame alone must NOT disable the built-in Pets v2 atlas.
+  writeFileSync(join(custom, 'idle.png'), Buffer.from('corrupt'));
+  const rCorruptFrame = probe('$customDir');
+  assert.equal(rCorruptFrame.mode, 'atlas');
+  assert.equal(rCorruptFrame.atlasPath, join(builtin, 'gemini-argon-v2.png'));
+
+  // 7. Valid custom legacy frames override built-in Pets v2 atlas, and missing states fall back to custom idle.png.
+  writeFileSync(join(custom, 'idle.png'), frameCustom);
+  writeFileSync(join(custom, 'running-01.png'), frameCustom);
+  writeFileSync(join(custom, 'running-02.png'), frameCustom);
+  const rCustomFrames = probe('$customDir');
+  assert.equal(rCustomFrames.mode, 'frames');
+  assert.equal(rCustomFrames.atlasPath, null);
+  assert.equal(rCustomFrames.runningCount, 2);
+  assert.equal(rCustomFrames.runningW, 32);
+  assert.equal(rCustomFrames.failedCount, 1);
+  assert.equal(rCustomFrames.failedW, 32, 'missing custom state must fall back to custom idle.png rather than built-in failed.png');
+
+  // 8. Custom frames without custom idle.png still fall back cleanly to built-in frames for missing states.
+  unlinkSync(join(custom, 'idle.png'));
+  const rPartialCustomFrames = probe('$customDir');
+  assert.equal(rPartialCustomFrames.mode, 'frames');
+  assert.equal(rPartialCustomFrames.runningCount, 2);
+  assert.equal(rPartialCustomFrames.runningW, 32);
+  assert.equal(rPartialCustomFrames.failedCount, 1);
+  assert.equal(rPartialCustomFrames.failedW, 16);
 });

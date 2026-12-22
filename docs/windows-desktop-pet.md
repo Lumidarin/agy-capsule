@@ -25,13 +25,23 @@ Windows 桌宠默认是正常动漫身材比例的 Gemini 半身像，坐在笔�
 | 完成 | 坐着后仰，一手拉住另一侧手肘伸懒腰，然后检查结果 |
 | 出错 | 停下、扶额 |
 
-素材为 `pet-assets/gemini-argon-v2.png`：Pets v2 透明图集，8 列 × 11 行，每格 192 × 208，显示为 144 × 156 逻辑像素。前九行动作按标准时序播放，后两行保留标准方向格；待机互动复用托腮动作的前四帧。换同规格的 PNG 后，关闭再打开桌宠即可加载。关闭 Windows 的动画效果时只显示状态静帧。
+素材为 `pet-assets/gemini-argon-v2.png`：Pets v2 透明图集，8 列 × 11 行，每格 192 × 208，显示为 144 × 156 逻辑像素。前九行动作按标准时序播放，后两行保留标准方向格；待机互动复用托腮动作的前四帧。关闭 Windows 的动画效果时只显示状态静帧。
+
+## 自定义素材（更新不覆盖）
+
+如需替换为自定义桌宠素材，请放到用户配置目录 `~/.gemini/config/agy-capsule/desktop-pet/`（与 `settings.json` 及输入框桌宠图片同级）。插件在线更新、`update.bat` 或卸载重装都不会覆盖该目录。放好或修改后关闭并重新打开「桌宠（Windows）」即可生效。
+
+加载优先级：
+
+1. **自定义 Pets v2 图集**：优先读取 `~/.gemini/config/agy-capsule/desktop-pet/atlas.png`（也兼容同目录下的 `gemini-argon-v2.png`），需为 `1536 × 2288` 透明 PNG；文件损坏或尺寸不符时自动忽略并继续回退。
+2. **自定义逐帧素材**：目录中没有有效的 Pets v2 图集，但包含至少一张可读的状态帧 PNG（如 `idle.png`、`running-01.png`）时，优先加载该目录中的逐帧素材，不再被内置图集覆盖。
+3. **内置默认素材**：上述均不存在或无效时，回退到插件内置的 `pet-assets/gemini-argon-v2.png`（若不存在则回退内置逐帧素材）。
 
 ## 旧版逐帧素材
 
 没有 v2 图集时，仍加载输入框桌宠同款的像素角色。旧版素材由 `scripts/render-pet-assets.py` 从 `input_pet.mjs` 导出（运行方式见脚本开头）。逐帧替换规则如下；旧版画师说明见 [桌宠美术需求](./pet-art-brief.md)。
 
-素材放在安装目录的 `agy-capsule/sidecars/agy_capsule/pet-assets/`。也可以放到分支里的同名目录，再运行 `update.bat`。放好后关闭并重新启用桌宠。
+推荐放到 `~/.gemini/config/agy-capsule/desktop-pet/`（不会被更新覆盖）；开发分支调试时也可直接替换 `agy-capsule/sidecars/agy_capsule/pet-assets/` 后运行 `update.bat`。放好后关闭并重新启用桌宠。
 
 - 使用透明 PNG，建议 160 × 160 像素。每帧使用相同画布和锚点，显示区域为 80 × 80 逻辑像素。
 - 静帧命名为 `idle.png`、`running.png` 等。动画按 `running-01.png`、`running-02.png` 的顺序加载，约 12 FPS。

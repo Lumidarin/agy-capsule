@@ -7,22 +7,28 @@ $petRows = @(
 )
 $petFrames = @{}
 $petAtlas = $null
-$atlasPath = Join-Path $assets 'gemini-argon-v2.png'
-if (Test-Path -LiteralPath $atlasPath) {
+$sheet = $null
+if ($petAssets) {
+    $sheet = $petAssets.Atlas
+} else {
+    if (-not (Get-Command Read-PetsV2Atlas -ErrorAction SilentlyContinue)) {
+        . (Join-Path $PSScriptRoot 'pet-assets.ps1')
+    }
+    $fallback = Read-PetsV2Atlas (Join-Path $assets 'gemini-argon-v2.png')
+    if ($fallback) { $sheet = $fallback.Image }
+}
+if ($sheet -and $sheet.PixelWidth -eq 1536 -and $sheet.PixelHeight -eq 2288) {
     try {
-        $sheet = Read-Frame $atlasPath
-        if ($sheet.PixelWidth -eq 1536 -and $sheet.PixelHeight -eq 2288) {
-            for ($row = 0; $row -lt 11; $row++) {
-                $count = if ($row -lt 9) { $petRows[$row].Count } else { 8 }
-                for ($col = 0; $col -lt $count; $col++) {
-                    $rect = [System.Windows.Int32Rect]::new($col * 192, $row * 208, 192, 208)
-                    $crop = [System.Windows.Media.Imaging.CroppedBitmap]::new($sheet, $rect)
-                    $crop.Freeze()
-                    $petFrames[($row * 8 + $col)] = $crop
-                }
+        for ($row = 0; $row -lt 11; $row++) {
+            $count = if ($row -lt 9) { $petRows[$row].Count } else { 8 }
+            for ($col = 0; $col -lt $count; $col++) {
+                $rect = [System.Windows.Int32Rect]::new($col * 192, $row * 208, 192, 208)
+                $crop = [System.Windows.Media.Imaging.CroppedBitmap]::new($sheet, $rect)
+                $crop.Freeze()
+                $petFrames[($row * 8 + $col)] = $crop
             }
-            $petAtlas = $sheet
         }
+        $petAtlas = $sheet
     } catch { $petAtlas = $null }
 }
 

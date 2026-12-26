@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from '../agy-capsule/sidecars/agy_capsule/settings.m
 import { buildRuntimeBundle, startDeckInjector } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
 import { readCloudConversationSnapshot } from '../agy-capsule/sidecars/agy_capsule/cloud_telemetry.mjs';
 import { createPresentation } from '../agy-capsule/sidecars/agy_capsule/ui.mjs';
+import { buildPetView, petSignature, readPetImages } from '../agy-capsule/sidecars/agy_capsule/input_pet.mjs';
 import { CURRENT_VERSION } from '../agy-capsule/sidecars/agy_capsule/version_check.mjs';
 import { hostFixture } from './cdp-host-fixture.mjs';
 import { sidebarProvider } from '../ide/sidebar.mjs';
@@ -1498,6 +1499,32 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     await apply(page, data);
     await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').shadowRoot.querySelector('img')?.src.includes('green'), null, { timeout: 2500 });
     assert.equal(await image.count(), 1);
+
+    const selectPet = async kind => {
+      const images = readPetImages(kind);
+      const view = buildPetView({ prefs: { ...data.prefs, inputPetKind: kind }, presentation: createPresentation(), images });
+      const urls = Object.fromEntries(Object.entries(images).map(([state, image]) => [state, image.dataUrl]));
+      return page.evaluate(args => __agyCapsuleDeck.applyInputPet(...args), [view, urls, petSignature(view), owner]);
+    };
+    // Skip the completion animation left by the previous running turn.
+    await page.clock.setFixedTime(Date.now() + 3000);
+    assert.ok(await selectPet('gemini'));
+    const fresh = snapshot();
+    for (const [mood, patch] of [
+      ['idle', {}], ['sleeping', { lastStepEpochMs: Date.now() - 660_000 }],
+      ['failed', { requestError: { kind: 'network_error' } }],
+      ['running', { turnSpeed: { hasActiveStep: true } }], ['done', {}],
+    ]) {
+      await apply(page, { ...fresh, ...patch });
+      const expected = readPetImages('gemini')[mood].dataUrl;
+      await page.waitForFunction(src => {
+        const img = document.querySelector('[data-agy-input-pet]').shadowRoot.querySelector('img');
+        return img?.src === src && img.naturalWidth === 320 && img.naturalHeight === 240;
+      }, expected, { timeout: 2500 });
+    }
+    assert.ok(await selectPet('sprite'));
+    assert.equal(await image.count(), 0);
+    assert.equal(await pet.locator('svg').count(), 1);
   } finally {
     await browser.close();
   }

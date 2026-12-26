@@ -128,7 +128,7 @@ Optional sections at the bottom of the sidebar’s Statistics page, plus an opti
 Desktop App only; the IDE edition (`agy-capsule-ide`) does not support it. Off by default; turn it on under Settings → Launch panel in the sidebar.
 
 <p align="center">
-  <img src="assets/readme/launcher.png" width="100%" alt="Launch panel with an illustrated wallpaper and a lower-left quota and usage card" />
+  <img src="https://raw.githubusercontent.com/Lumidarin/agy-capsule/v2.0.0/assets/readme/launcher.png" width="100%" alt="Launch panel with an illustrated wallpaper and a lower-left quota and usage card" />
 </p>
 
 On the New Conversation page, a card above the input box shows a greeting, the 5-hour and weekly quota left in each pool, today's and this week's usage with this week's cache share, each model's share of tokens (switch between week, month and all time), and the last year of token activity. The mark on each quota bar is where an even pace would leave you: a gap inside the coloured bar means you are using quota more slowly than that, a line past its end means faster.
@@ -143,16 +143,16 @@ The greeting is yours to write: separate several with `|` to rotate daily, and u
 
 ## Pets
 
-Experimental, desktop App only; the IDE edition does not support them. Off by default; enable them under Settings → Pets in the sidebar.
+Pets are available in the desktop App only and are off by default. Enable them under Settings → Pet in the sidebar.
 
-☑ **Input pet**: A slim pixel cat in profile (the Gemini character as a blue-violet cat with red and gold eyes) stands on the top-right corner of the main input box and follows the conversation: it blinks when idle, sparkles while the agent works, hops when a turn finishes, frowns and sweats on an error, and falls asleep after 10 idle minutes. Hover for its state; clicking makes it hop with a heart and does nothing else. Choose a size from 40 to 180 px. Drag the top position slider to place the pet anywhere along the top edge. Enable “Prefer the right side when it fits” to move the pet beside the input box when there is room for its full size. When space runs out, the pet returns to the slider position. Custom pictures fade between states. GIF, APNG and animated WebP play as they are.
+☑ **Input pet**: Under **Look**, choose **Pixel cat** (the default), **Gemini** by @gkseek, or **My pictures**. The pet follows the conversation through idle, working, done and error states, then falls asleep after 10 minutes of inactivity. Hover to see its status or click for a little hop. Set its size from 40 to 180 px and drag **Top position** to move it along the input box. Enable **Prefer the right side when it fits** to move it beside the box when space allows. **My pictures** lets you choose a picture for each of the five states, including GIF, APNG and animated WebP. Switching looks preserves your uploads.
 
 The pet sits above the chat fade and the `/` command menu. Clicks in the overlap go to the pet. Use the slider to move it clear of the commands.
 
 ☑ **Windows desktop**: Gemini follows the active chat with seven animations at 24 fps. She rests her chin while waiting, types while working, then stretches and checks the result. Drag her to move her or click to start a conversation. Store a [custom atlas or individual frames](docs/windows-desktop-pet.md) in the user configuration directory to keep them across plugin updates.
 
 <p align="center">
-  <img src="assets/readme/gemini-pet.gif" width="210" alt="Gemini desktop pet animations on Windows" />
+  <img src="https://raw.githubusercontent.com/Lumidarin/agy-capsule/v2.0.0/assets/readme/gemini-pet.gif" width="210" alt="Gemini desktop pet animations on Windows" />
 </p>
 
 ## Chat window
@@ -343,7 +343,7 @@ Issues and pull requests are welcome. See the [contribution guide](./CONTRIBUTIN
 15. **Thanks to @Omewater** for tracing the split across usage statistics and quota history after Gemini dropped the `4` prefix and outlining a self-contained normalization approach in [Issue #57](https://github.com/Lumidarin/agy-capsule/issues/57).
 16. **Thanks to @Tookiiiii ([PR #58](https://github.com/Lumidarin/agy-capsule/pull/58))**: Anchoring the enhanced model menu flush to the composer's left edge so it stays stable while switching models, effort tiers, or Orchestrator.
 17. **Thanks to @Tookiiiii** for adding a separate directory for custom Windows desktop pet assets in [PR #59](https://github.com/Lumidarin/agy-capsule/pull/59).
-18. **Thanks to @gkseek** for suggesting input pet positioning, size and transition improvements, sharing a patch and providing animated examples for all five states in [Issue #60](https://github.com/Lumidarin/agy-capsule/issues/60).
+18. **Thanks to [@gkseek](https://github.com/gkseek)** for suggesting improvements to input pet placement, sizing and transitions in [Issue #60](https://github.com/Lumidarin/agy-capsule/issues/60), sharing a patch and contributing [five Gemini animations](https://github.com/Lumidarin/agy-capsule/issues/60#issuecomment-7975632091).
 19. **Thanks to @1130752682** for tracing the enhanced model menu font issue and suggesting footer size and weight controls in [Issue #62](https://github.com/Lumidarin/agy-capsule/issues/62).
 20. **Thanks to @monlex13** for fixing the retry delay unit conversion in [PR #63](https://github.com/Lumidarin/agy-capsule/pull/63).
 
@@ -355,4 +355,4 @@ Issues and pull requests are welcome. See the [contribution guide](./CONTRIBUTIN
 
 ## License
 
-[MIT](./LICENSE)
+The code is licensed under [MIT](./LICENSE). The Gemini input pet animations, Windows desktop pet animations and preview GIF are adapted from [ZipZipPipe’s Gemini character](https://www.bilibili.com/opus/1233069202138464289) and shared under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See the [artwork credits and license](agy-capsule/THIRD-PARTY-NOTICES.md#gemini-pets).

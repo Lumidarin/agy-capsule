@@ -24,7 +24,7 @@ import { createUsageHistory } from './usage_history.mjs';
 import { createUsageLifecycle, hasActiveQuotaConsumer, hasBackgroundQuotaConsumer, hasDeckConversationConsumer, hasDeckUsageConsumers, hasLaunchUsageConsumer, hasQuotaHistoryConsumer, hasSidebarConversationConsumer, hasSidebarQuotaConsumer, hasSidebarUsageConsumer } from './usage_lifecycle.mjs';
 import { buildLaunchView, createWallpaperStore, launchSignature } from './launch_panel.mjs';
 import { BG_WALLPAPER_MAX_BYTES, bgWallpaperSignature, buildBgWallpaperView, createBgWallpaperStore } from './bg_wallpaper.mjs';
-import { PET_STATES, buildPetView, createPetImageStore, petSignature } from './input_pet.mjs';
+import { PET_STATES, buildPetView, createPetImageStore, petSignature, readPetImages } from './input_pet.mjs';
 import { CURRENT_VERSION, RELEASES_URL, VERSION_ROUTE, createVersionChecker } from './version_check.mjs';
 import { createPluginUpdater, UPDATE_ROUTE } from './version_update.mjs';
 import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
@@ -708,13 +708,12 @@ function saveBgWallpaper(data = {}) {
   return { ...prefs, item, items: bgWallpaperStore.list() };
 }
 
-// Input pet: the view plus any custom pictures, sent again only when either changes.
+// Input pet: the view plus the selected pictures, sent again only when either changes.
 const petImageStore = createPetImageStore();
 function readInputPet() {
   const prefs = settingsStore.read();
   if (prefs.inputPet !== true) return null;
-  const images = {};
-  if (prefs.inputPetKind === 'custom') for (const state of PET_STATES) { const image = petImageStore.read(state); if (image) images[state] = image; }
+  const images = readPetImages(prefs.inputPetKind, petImageStore);
   const view = buildPetView({ prefs, presentation, images });
   return { view, sig: petSignature(view), images: Object.fromEntries(Object.entries(images).map(([state, image]) => [state, image.dataUrl])) };
 }

@@ -1,1 +1,6 @@
 *.sh text eol=lf
+
+# Keep source downloads within the 8 MiB limit of the v2.0.0 updater.
+# The READMEs link to these two previews on GitHub.
+/assets/readme/gemini-pet.gif export-ignore
+/assets/readme/launcher.png export-ignore

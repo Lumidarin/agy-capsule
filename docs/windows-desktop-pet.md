@@ -14,7 +14,9 @@ Windows 桌宠默认是正常动漫身材比例的 Gemini 半身像，坐在笔�
 
 [打开动作预览页](pet-preview/index.html)：在本地浏览器打开即可，不需要启动 Antigravity。每种动作都可以暂停、逐帧查看，也可以打开「对照待机」检查人物大小和桌沿位置。
 
-![Gemini 桌宠动作预览](../assets/readme/gemini-pet.gif)
+![Gemini 桌宠动作预览](https://raw.githubusercontent.com/Lumidarin/agy-capsule/v2.0.0/assets/readme/gemini-pet.gif)
+
+角色原作出自 [ZipZipPipe](https://www.bilibili.com/opus/1233069202138464289)。桌宠动画和预览动图采用 [CC BY-NC-SA 4.0](../agy-capsule/THIRD-PARTY-NOTICES.md#gemini-pets) 许可。
 
 | 触发时机 | 动作 |
 | --- | --- |

@@ -7,7 +7,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 191;
+export const PANEL_VERSION = 192;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -1890,7 +1890,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ${inputPet ? `${renderCheckCard({ id: 'setting-input-pet', helpId: 'input-pet', key: 'inputPet', tip: 'inputPetTip', checked: DEFAULT_SETTINGS.inputPet })}
     <div class="setting-card pv-launch-card" id="setting-pet-options"${DEFAULT_SETTINGS.inputPet ? '' : ' hidden'}>
       <label class="pv-launch-row" data-setting-card="inputPetKind"><span class="setting-label" data-i18n="inputPetKind"></span>
-        <select name="inputPetKind"><option value="sprite" data-i18n="inputPetKindSprite"></option><option value="custom" data-i18n="inputPetKindCustom"></option></select>
+        <select name="inputPetKind"><option value="sprite" data-i18n="inputPetKindSprite"></option><option value="gemini" data-i18n="inputPetKindGemini"></option><option value="custom" data-i18n="inputPetKindCustom"></option></select>
       </label>
       <div class="pv-launch-sliders">
         <label class="pv-launch-srow" data-setting-card="inputPetPosition"><span class="setting-label" data-i18n="inputPetPosition"></span>

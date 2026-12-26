@@ -1,5 +1,6 @@
 // The input pet follows the conversation: idle, working, done, error and asleep.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createWallpaperStore } from './launch_panel.mjs';
@@ -18,18 +19,36 @@ export function createPetImageStore(directory = join(homedir(), '.gemini', 'conf
   };
 }
 
-// What the page needs: wording, size and which custom pictures exist (by content key).
+// Only load the bundled WebPs on first use. User uploads stay in their own store.
+let geminiImages;
+export function readPetImages(kind, customStore) {
+  if (kind === 'gemini') {
+    return geminiImages ??= Object.fromEntries(PET_STATES.map(state => {
+      const bytes = readFileSync(new URL(`./input-pet/gemini/${state}.webp`, import.meta.url));
+      const key = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+      return [state, { key, dataUrl: 'data:image/webp;base64,' + bytes.toString('base64') }];
+    }));
+  }
+  const images = {};
+  if (kind === 'custom') for (const state of PET_STATES) {
+    const image = customStore.read(state);
+    if (image) images[state] = image;
+  }
+  return images;
+}
+
+// What the page needs: wording, size and which pictures exist (by content key).
 export function buildPetView({ prefs = {}, presentation, images = {} }) {
   const t = presentation.dictionaries[prefs.language] || presentation.dictionaries.en;
   const label = key => t[key] ?? presentation.dictionaries.en[key] ?? key;
-  const custom = prefs.inputPetKind === 'custom';
+  const kind = prefs.inputPetKind ?? 'sprite';
   return {
     size: Number(prefs.inputPetSize) || 56,
     position: prefs.inputPetPosition ?? 100,
     preferSide: prefs.inputPetPreferSide === true,
-    kind: custom ? 'custom' : 'sprite',
+    kind,
     sprite: SPRITE,
-    images: custom ? Object.fromEntries(Object.entries(images).map(([state, image]) => [state, image.key])) : {},
+    images: kind === 'sprite' ? {} : Object.fromEntries(Object.entries(images).map(([state, image]) => [state, image.key])),
     labels: Object.fromEntries(PET_STATES.map(state => [state, label('pet_' + state)])),
   };
 }
@@ -213,7 +232,7 @@ export function createInputPetRuntime(cssText, spriteSvg) {
     // Use the actual picture height, including portrait and square custom images.
     host.style.transform = 'translateY(-' + (side ? 100 : 100 * view.sprite.edge / view.sprite.height) + '%)';
   };
-  const pictureFor = state => view.kind === 'custom' ? (images[state] || images.idle || '') : '';
+  const pictureFor = state => view.kind === 'sprite' ? '' : (images[state] || images.idle || '');
   const markup = (state, dark) => {
     const picture = pictureFor(state);
     const body = picture ? `<div class="img"><img alt="" draggable="false" src="${esc(picture)}"></div>` : spriteSvg;

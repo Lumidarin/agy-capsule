@@ -95,7 +95,7 @@ const choices = {
   launchModelsStyle: ['vertical', 'horizontal'],
   bgWallpaperEnabled: [true, false],
   inputPet: [true, false],
-  inputPetKind: ['sprite', 'custom'],
+  inputPetKind: ['sprite', 'gemini', 'custom'],
   inputPetPreferSide: [true, false],
   sshBridgeEnabled: [true, false],
 };

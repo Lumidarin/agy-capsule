@@ -128,7 +128,7 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 仅桌面 App；IDE 版（`agy-capsule-ide`）不支持。默认关闭，在侧栏「设置 → 启动面板」开启。
 
 <p align="center">
-  <img src="assets/readme/launcher.png" width="100%" alt="启动面板示例：橙色插画壁纸，左下角显示问候、额度和模型占比" />
+  <img src="https://raw.githubusercontent.com/Lumidarin/agy-capsule/v2.0.0/assets/readme/launcher.png" width="100%" alt="启动面板示例：橙色插画壁纸，左下角显示问候、额度和模型占比" />
 </p>
 
 新对话页的输入框上方显示一张卡片：问候语、各额度池的 5 小时与每周剩余、今日 / 本周用量与本周缓存命中，按周 / 月 / 全部切换的模型占比，以及近一年的 Token 活动图。额度条上的刻度是「按时间匀速用完」时应剩的位置：刻度落在色条内（显示为缺口）表示用得比匀速慢，落在色条外（显示为同色竖线）表示用得快。
@@ -143,16 +143,16 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 
 ## 桌宠
 
-实验性功能，仅桌面 App；IDE 版不支持。默认关闭，在侧栏「设置 → 桌宠」开启。
+桌宠仅在桌面 App 中提供，默认关闭。在侧栏「设置 → 桌宠」开启。
 
-☑ **输入框桌宠**：一只侧身的像素小猫（Gemini 娘变成的蓝紫色猫，红金异色瞳）站在主输入框右上角的边上，跟着当前对话变化：空闲时眨眼，AI 回复时冒星星，完成时开心跳一下，出错时皱眉冒汗，闲置 10 分钟后睡着。鼠标停留显示状态，点它会跳一下并冒出爱心，不会触发任何操作。大小可调至 40–180 像素。拖动「上方位置」可沿输入框顶边从左到右调整位置。勾选「空间足够时优先放在右侧」后，右侧能放下完整桌宠时会自动移过去，空间不足时回到滑条选定的位置。可以为每个状态设置自己的图片，切换时会淡入淡出。GIF、APNG、WebP 动图会直接播放。
+☑ **输入框桌宠**：开启后，在「形象」里选择默认的「像素猫」、@gkseek 制作的「Gemini 娘」或「我的图片」。桌宠会随对话切换空闲、工作、完成和出错四种状态，闲置 10 分钟后睡着。悬停可查看状态，点击会跳一下。大小可调至 40–180 像素。拖动「上方位置」可沿输入框顶边移动桌宠。勾选「空间足够时优先放在右侧」后，空间不足时会自动回到顶边。选择「我的图片」可以为五种状态分别设置图片，支持 GIF、APNG 和动态 WebP。切换形象会保留已上传的图片。
 
 桌宠显示在聊天区底部的渐变和 `/` 命令菜单上方。点击重叠处会触发桌宠互动。若挡住命令，可用滑条移开。
 
 ☑ **Windows 桌面**：Gemini 坐在笔记本前，用七组 24 fps 动作跟随当前会话。她会在等待时托腮、工作时打字、完成后伸懒腰再检查结果。可以拖动位置或点击发起新对话。将[自定义图集或逐帧图片](docs/windows-desktop-pet.md#自定义素材更新不覆盖)放在用户配置目录，更新插件时会保留。
 
 <p align="center">
-  <img src="assets/readme/gemini-pet.gif" width="210" alt="Windows 桌面上的 Gemini 桌宠动作演示" />
+  <img src="https://raw.githubusercontent.com/Lumidarin/agy-capsule/v2.0.0/assets/readme/gemini-pet.gif" width="210" alt="Windows 桌面上的 Gemini 桌宠动作演示" />
 </p>
 
 ## 聊天窗口
@@ -353,7 +353,7 @@ node --test "test/*.test.mjs"
 16. **感谢 @Omewater** 在 [Issue #57](https://github.com/Lumidarin/agy-capsule/issues/57) 中完整排查了 Gemini 元素模型去 `4` 改名后的统计与额度历史拆分问题，并给出了自包含归一化思路。
 17. **感谢 @Tookiiiii ([PR #58](https://github.com/Lumidarin/agy-capsule/pull/58))**：将增强模型菜单左对齐到输入框左缘，解决切换模型、思考强度与 Orchestrator 时弹窗横向漂移的问题。
 18. **感谢 @Tookiiiii** 在 [PR #59](https://github.com/Lumidarin/agy-capsule/pull/59) 中为 Windows 桌宠添加独立的自定义素材目录。
-19. **感谢 @gkseek** 在 [Issue #60](https://github.com/Lumidarin/agy-capsule/issues/60) 中提供输入框桌宠的位置、大小和切图建议、参考补丁及五种状态的示例动图。
+19. **感谢 [@gkseek](https://github.com/gkseek)** 在 [Issue #60](https://github.com/Lumidarin/agy-capsule/issues/60) 中分享输入框桌宠的位置、大小和切图建议及参考补丁，并制作和授权收录[五张 Gemini 娘动图](https://github.com/Lumidarin/agy-capsule/issues/60#issuecomment-7975632091)。
 20. **感谢 @1130752682** 在 [Issue #62](https://github.com/Lumidarin/agy-capsule/issues/62) 中定位增强模型菜单的字体问题，并建议开放底栏字号和字重设置。
 21. **感谢 @monlex13** 在 [PR #63](https://github.com/Lumidarin/agy-capsule/pull/63) 中修复限流等待时间的单位换算。
 
@@ -365,4 +365,4 @@ node --test "test/*.test.mjs"
 
 ## License
 
-[MIT](./LICENSE)
+项目代码采用 [MIT](./LICENSE) 许可。Gemini 娘输入框动画、Windows 桌宠动画及预览动图改编自 [ZipZipPipe 的 Gemini 娘](https://www.bilibili.com/opus/1233069202138464289)，采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可。详见[素材署名与许可](agy-capsule/THIRD-PARTY-NOTICES.md#gemini-pets)。

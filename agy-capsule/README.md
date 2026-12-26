@@ -80,4 +80,4 @@ Run the scripts from the repository root:
 
 ## License
 
-[MIT](../LICENSE)
+The plugin code is licensed under [MIT](https://github.com/Lumidarin/agy-capsule/blob/main/LICENSE). The Gemini input pet animations by [@gkseek](https://github.com/Lumidarin/agy-capsule/issues/60#issuecomment-7975632091) and the Windows desktop pet animations are adapted from [ZipZipPipe’s Gemini character](https://www.bilibili.com/opus/1233069202138464289) and shared under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See the [artwork credits and license](THIRD-PARTY-NOTICES.md#gemini-pets).

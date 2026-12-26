@@ -240,8 +240,11 @@ export function createBgWallpaperRuntime(css) {
   let themeObserver = null;
   let domObserver = null;
   let resizeObserver = null;
-  let observedInner = null;
-  let observedLaunch = null;
+  let observedResizeTargets = new Set();
+  let hasScrollableCutout = false;
+  const observedFrameDocs = new Set();
+  const SKIP_MEDIA_HOST = '#agy-bg-wallpaper, [data-agy-input-pet], [data-agy-launch-panel], [data-agy-capsule], [data-agy-capsule-subagent]';
+  const FRAME_DOC_EVENTS = ['scroll', 'loadedmetadata', 'loadeddata', 'play'];
   let resizeBound = false;
   let rafId = 0;
 
@@ -475,7 +478,8 @@ export function createBgWallpaperRuntime(css) {
     return disjoint;
   };
 
-  const clipRectToAncestors = (rect, el, vw, vh) => {
+  const clipRectToAncestors = (rect, el, vw, vh, opts = {}) => {
+    const { allowScrollable = false, docEl = document.documentElement, getStyle = getComputedStyle } = opts;
     let { l, t, ri, b, rad } = rect;
     l = Math.max(0, l);
     t = Math.max(0, t);
@@ -485,9 +489,9 @@ export function createBgWallpaperRuntime(css) {
     let isModalOrFixed = Boolean(el.closest('[role="dialog"], [aria-modal="true"], dialog'));
     let hasScrollableAncestor = false;
     let cur = el.parentElement;
-    while (cur && cur !== document.documentElement) {
+    while (cur && cur !== docEl) {
       try {
-        const st = getComputedStyle(cur);
+        const st = getStyle(cur);
         if (st.display === 'none' || st.visibility === 'hidden') return null;
         if (parseFloat(st.opacity) <= 0.05 && !(typeof cur.getAnimations === 'function' && cur.getAnimations().length > 0)) return null;
         if (st.position === 'fixed') isModalOrFixed = true;
@@ -511,35 +515,182 @@ export function createBgWallpaperRuntime(css) {
       } catch {}
       cur = cur.parentElement;
     }
-    if (hasScrollableAncestor && !isModalOrFixed) return null;
-    return { l, t, ri, b, rad: (l === rect.l && t === rect.t && ri === rect.ri && b === rect.b) ? rad : 0 };
+    if (hasScrollableAncestor && !isModalOrFixed && !allowScrollable) return null;
+    return {
+      l,
+      t,
+      ri,
+      b,
+      rad: (l === rect.l && t === rect.t && ri === rect.ri && b === rect.b) ? rad : 0,
+      scrollable: hasScrollableAncestor && !isModalOrFixed,
+    };
   };
 
-  const measureImageCutouts = (vw, vh) => {
+  const measureElementCutout = (el, vw, vh, { allowScrollable = false, checkBrokenImg = false } = {}) => {
+    if (el.closest?.(SKIP_MEDIA_HOST)) return null;
+    if (checkBrokenImg && el.complete && el.naturalWidth === 0) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 48 || r.height < 48 || r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return null;
+    let rad = 0;
+    try {
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return null;
+      if (parseFloat(st.opacity) <= 0.05 && !(typeof el.getAnimations === 'function' && el.getAnimations().length > 0)) return null;
+      rad = Math.max(0, Math.min(28, Math.round(parseFloat(st.borderRadius) || 0)));
+    } catch {}
+    return clipRectToAncestors({
+      l: Math.round(r.left),
+      t: Math.round(r.top),
+      ri: Math.round(r.right),
+      b: Math.round(r.bottom),
+      rad,
+    }, el, vw, vh, { allowScrollable });
+  };
+
+  const measureMediaCutouts = (vw, vh) => {
     const rects = [];
-    const imgs = document.querySelectorAll('img');
-    for (const img of imgs) {
-      if (img.closest('#agy-bg-wallpaper, [data-agy-input-pet], [data-agy-launch-panel], [data-agy-capsule], [data-agy-capsule-subagent]')) continue;
-      if (img.complete && img.naturalWidth === 0) continue;
-      const r = img.getBoundingClientRect();
-      if (r.width < 48 || r.height < 48 || r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) continue;
-      let rad = 0;
-      try {
-        const st = getComputedStyle(img);
-        if (st.display === 'none' || st.visibility === 'hidden') continue;
-        if (parseFloat(st.opacity) <= 0.05 && !(typeof img.getAnimations === 'function' && img.getAnimations().length > 0)) continue;
-        rad = Math.max(0, Math.min(28, Math.round(parseFloat(st.borderRadius) || 0)));
-      } catch {}
-      const clipped = clipRectToAncestors({
-        l: Math.round(r.left),
-        t: Math.round(r.top),
-        ri: Math.round(r.right),
-        b: Math.round(r.bottom),
-        rad,
-      }, img, vw, vh);
+    const resizeTargets = [];
+    const frameDocs = new Set();
+    let hasScrollable = false;
+
+    for (const img of document.querySelectorAll('img')) {
+      const clipped = measureElementCutout(img, vw, vh, { allowScrollable: false, checkBrokenImg: true });
       if (clipped) rects.push(clipped);
     }
-    return rects;
+
+    for (const vid of document.querySelectorAll('video')) {
+      const clipped = measureElementCutout(vid, vw, vh, { allowScrollable: true, checkBrokenImg: false });
+      if (clipped) {
+        rects.push(clipped);
+        resizeTargets.push(vid);
+        if (clipped.scrollable) hasScrollable = true;
+      }
+    }
+
+    for (const wv of document.querySelectorAll('webview')) {
+      const clipped = measureElementCutout(wv, vw, vh, { allowScrollable: true, checkBrokenImg: false });
+      if (clipped) {
+        rects.push(clipped);
+        resizeTargets.push(wv);
+        if (clipped.scrollable) hasScrollable = true;
+      }
+    }
+
+    for (const frame of document.querySelectorAll('iframe')) {
+      if (frame.closest?.(SKIP_MEDIA_HOST)) continue;
+      const fr = frame.getBoundingClientRect();
+      if (fr.width < 48 || fr.height < 48 || fr.right <= 0 || fr.bottom <= 0 || fr.left >= vw || fr.top >= vh) continue;
+      try {
+        const fst = getComputedStyle(frame);
+        if (fst.display === 'none' || fst.visibility === 'hidden') continue;
+        if (parseFloat(fst.opacity) <= 0.05 && !(typeof frame.getAnimations === 'function' && frame.getAnimations().length > 0)) continue;
+      } catch {}
+      let doc = null;
+      let win = null;
+      let videos = null;
+      try {
+        doc = frame.contentDocument;
+        win = frame.contentWindow;
+        if (!doc?.querySelectorAll) continue;
+        videos = doc.querySelectorAll('video');
+      } catch {
+        continue;
+      }
+      if (!videos || !videos.length) continue;
+      const frameClip = clipRectToAncestors({
+        l: Math.round(fr.left),
+        t: Math.round(fr.top),
+        ri: Math.round(fr.right),
+        b: Math.round(fr.bottom),
+        rad: 0,
+      }, frame, vw, vh, { allowScrollable: true });
+      if (!frameClip) continue;
+      const fGetStyle = win?.getComputedStyle ? el => win.getComputedStyle(el) : getComputedStyle;
+      const fw = Math.round(fr.width);
+      const fh = Math.round(fr.height);
+      let frameHasCutout = false;
+      for (const vid of videos) {
+        const vr = vid.getBoundingClientRect();
+        if (vr.width < 48 || vr.height < 48) continue;
+        let rad = 0;
+        try {
+          const vst = fGetStyle(vid);
+          if (vst.display === 'none' || vst.visibility === 'hidden') continue;
+          if (parseFloat(vst.opacity) <= 0.05 && !(typeof vid.getAnimations === 'function' && vid.getAnimations().length > 0)) continue;
+          rad = Math.max(0, Math.min(28, Math.round(parseFloat(vst.borderRadius) || 0)));
+        } catch {}
+        const innerClip = clipRectToAncestors({
+          l: Math.round(vr.left),
+          t: Math.round(vr.top),
+          ri: Math.round(vr.right),
+          b: Math.round(vr.bottom),
+          rad,
+        }, vid, fw, fh, { allowScrollable: true, docEl: doc.documentElement, getStyle: fGetStyle });
+        if (!innerClip) continue;
+        const rawL = Math.round(fr.left + innerClip.l);
+        const rawT = Math.round(fr.top + innerClip.t);
+        const rawRi = Math.round(fr.left + innerClip.ri);
+        const rawB = Math.round(fr.top + innerClip.b);
+        const l = Math.max(frameClip.l, rawL);
+        const t = Math.max(frameClip.t, rawT);
+        const ri = Math.min(frameClip.ri, rawRi);
+        const b = Math.min(frameClip.b, rawB);
+        if (ri - l < 24 || b - t < 24) continue;
+        rects.push({
+          l,
+          t,
+          ri,
+          b,
+          rad: (l === rawL && t === rawT && ri === rawRi && b === rawB) ? innerClip.rad : 0,
+        });
+        frameHasCutout = true;
+        if (frameClip.scrollable || innerClip.scrollable) hasScrollable = true;
+      }
+      if (frameHasCutout) {
+        resizeTargets.push(frame);
+        frameDocs.add(doc);
+      }
+    }
+
+    return { rects, resizeTargets, hasScrollable, frameDocs };
+  };
+
+  const syncResizeTargets = targets => {
+    const next = new Set(targets.filter(Boolean));
+    let changed = next.size !== observedResizeTargets.size;
+    if (!changed) {
+      for (const el of next) {
+        if (!observedResizeTargets.has(el)) { changed = true; break; }
+      }
+    }
+    if (!changed) return;
+    resizeObserver?.disconnect();
+    observedResizeTargets = next;
+    if (next.size && typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver(scheduleClipUpdate);
+      for (const el of next) resizeObserver.observe(el);
+    } else {
+      resizeObserver = null;
+    }
+  };
+
+  const syncFrameDocListeners = frameDocs => {
+    for (const doc of [...observedFrameDocs]) {
+      if (!frameDocs.has(doc)) {
+        for (const ev of FRAME_DOC_EVENTS) {
+          try { doc.removeEventListener?.(ev, scheduleClipUpdate, true); } catch {}
+        }
+        observedFrameDocs.delete(doc);
+      }
+    }
+    for (const doc of frameDocs) {
+      if (!observedFrameDocs.has(doc)) {
+        for (const ev of FRAME_DOC_EVENTS) {
+          try { doc.addEventListener?.(ev, scheduleClipUpdate, { capture: true, passive: true }); } catch {}
+        }
+        observedFrameDocs.add(doc);
+      }
+    }
   };
 
   const updateClipPaths = () => {
@@ -552,20 +703,15 @@ export function createBgWallpaperRuntime(css) {
     const lpCard = lpCutout?.card || null;
     const rawCutouts = [];
     if (lpCutout?.rect) rawCutouts.push(lpCutout.rect);
-    rawCutouts.push(...measureImageCutouts(vw, vh));
+    const media = measureMediaCutouts(vw, vh);
+    hasScrollableCutout = media.hasScrollable;
+    syncFrameDocListeners(media.frameDocs);
+    rawCutouts.push(...media.rects);
     const disjointCutouts = makeDisjointRects(rawCutouts);
 
     // If inner & outer share the same opacity, a single full-window layer needs only the cutouts.
     if (innerOp === outerOp) {
-      if (lpCard !== observedLaunch || observedInner !== null) {
-        resizeObserver?.disconnect();
-        observedInner = null;
-        observedLaunch = lpCard;
-        if (lpCard && typeof ResizeObserver === 'function') {
-          resizeObserver = new ResizeObserver(scheduleClipUpdate);
-          resizeObserver.observe(lpCard);
-        }
-      }
+      syncResizeTargets([lpCard, ...media.resizeTargets]);
       outerLayer.style.display = outerOp > 0 ? 'block' : 'none';
       outerLayer.style.opacity = String(outerOp);
       const holePaths = disjointCutouts.map(r => roundedRectPath(r.l, r.t, r.ri, r.b, r.rad)).filter(Boolean).join(' ');
@@ -575,19 +721,12 @@ export function createBgWallpaperRuntime(css) {
     }
 
     const pane = findInnerPane();
-    if (pane !== observedInner || lpCard !== observedLaunch) {
-      resizeObserver?.disconnect();
-      observedInner = pane;
-      observedLaunch = lpCard;
-      if ((pane || lpCard) && typeof ResizeObserver === 'function') {
-        resizeObserver = new ResizeObserver(scheduleClipUpdate);
-        if (pane) {
-          resizeObserver.observe(pane);
-          if (pane.parentElement && pane.parentElement !== document.body) resizeObserver.observe(pane.parentElement);
-        }
-        if (lpCard) resizeObserver.observe(lpCard);
-      }
-    }
+    syncResizeTargets([
+      pane,
+      pane?.parentElement && pane.parentElement !== document.body ? pane.parentElement : null,
+      lpCard,
+      ...media.resizeTargets,
+    ]);
 
     if (!pane) {
       const op = Math.max(innerOp, outerOp);
@@ -667,6 +806,10 @@ export function createBgWallpaperRuntime(css) {
     img.style.transform = zoom !== 100 ? `scale(${(zoom / 100).toFixed(3)})` : 'none';
   };
 
+  const onScroll = () => {
+    if (hasScrollableCutout) scheduleClipUpdate();
+  };
+
   const ensureObservers = () => {
     if (!themeObserver && typeof MutationObserver === 'function' && document.documentElement) {
       themeObserver = new MutationObserver(() => render());
@@ -688,6 +831,10 @@ export function createBgWallpaperRuntime(css) {
       window.addEventListener('resize', scheduleClipUpdate, { passive: true });
       document.addEventListener('click', scheduleClipUpdate, { capture: true, passive: true });
       document.addEventListener('load', scheduleClipUpdate, true);
+      document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+      document.addEventListener('loadedmetadata', scheduleClipUpdate, { capture: true, passive: true });
+      document.addEventListener('loadeddata', scheduleClipUpdate, { capture: true, passive: true });
+      document.addEventListener('play', scheduleClipUpdate, { capture: true, passive: true });
       document.addEventListener('animationstart', scheduleClipUpdate, { capture: true, passive: true });
       document.addEventListener('animationend', scheduleClipUpdate, { capture: true, passive: true });
       document.addEventListener('transitionstart', scheduleClipUpdate, { capture: true, passive: true });
@@ -702,13 +849,23 @@ export function createBgWallpaperRuntime(css) {
     domObserver = null;
     resizeObserver?.disconnect();
     resizeObserver = null;
-    observedInner = null;
-    observedLaunch = null;
+    observedResizeTargets.clear();
+    hasScrollableCutout = false;
+    for (const doc of observedFrameDocs) {
+      for (const ev of FRAME_DOC_EVENTS) {
+        try { doc.removeEventListener?.(ev, scheduleClipUpdate, true); } catch {}
+      }
+    }
+    observedFrameDocs.clear();
     if (resizeBound) {
       resizeBound = false;
       window.removeEventListener('resize', scheduleClipUpdate);
       document.removeEventListener('click', scheduleClipUpdate, true);
       document.removeEventListener('load', scheduleClipUpdate, true);
+      document.removeEventListener('scroll', onScroll, true);
+      document.removeEventListener('loadedmetadata', scheduleClipUpdate, true);
+      document.removeEventListener('loadeddata', scheduleClipUpdate, true);
+      document.removeEventListener('play', scheduleClipUpdate, true);
       document.removeEventListener('animationstart', scheduleClipUpdate, true);
       document.removeEventListener('animationend', scheduleClipUpdate, true);
       document.removeEventListener('transitionstart', scheduleClipUpdate, true);

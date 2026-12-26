@@ -319,3 +319,287 @@ test('bg wallpaper runtime cuts out visible content images so opened/markdown im
 
   rt.dispose();
 });
+
+test('bg wallpaper runtime cuts out videos, same-origin iframe videos, and webviews with scroll/resize tracking', t => {
+  const prev = {
+    document: globalThis.document,
+    window: globalThis.window,
+    getComputedStyle: globalThis.getComputedStyle,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    cancelAnimationFrame: globalThis.cancelAnimationFrame,
+  };
+  t.after(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  });
+
+  const makeStyle = (init = {}) => ({
+    ...init,
+    setProperty() {},
+    removeProperty() {},
+  });
+
+  const makeEl = (tag, opts = {}) => {
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      id: opts.id || '',
+      className: opts.className || '',
+      style: makeStyle(opts.style),
+      children: [],
+      parentElement: opts.parentElement || null,
+      isConnected: true,
+      attributes: {},
+      _rect: opts.rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+      _computed: { display: 'block', visibility: 'visible', opacity: '1', overflowX: 'visible', overflowY: 'visible', borderRadius: '0px', backgroundColor: 'rgb(255,255,255)', ...opts.computed },
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getAttribute(k) { return this.attributes[k] ?? null; },
+      removeAttribute(k) { delete this.attributes[k]; },
+      appendChild(c) { c.parentElement = this; this.children.push(c); return c; },
+      append(...cs) { for (const c of cs) this.appendChild(c); },
+      replaceChildren() { this.children = []; },
+      remove() { this.isConnected = false; },
+      getBoundingClientRect() { return this._rect; },
+      contains(other) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      },
+      matches(sel) { return Boolean(opts.matches?.(sel)); },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (sel.split(',').some(s => {
+            const tr = s.trim();
+            if (tr === '#agy-bg-wallpaper') return cur.id === 'agy-bg-wallpaper';
+            if (tr === '[data-agy-input-pet]') return Boolean(cur.attributes?.['data-agy-input-pet'] !== undefined);
+            return false;
+          })) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelector() { return null; },
+      get firstElementChild() { return this.children[0] || null; },
+    };
+    return el;
+  };
+
+  const makeListeners = () => {
+    const map = new Map();
+    return {
+      map,
+      add(ev, fn) {
+        if (!map.has(ev)) map.set(ev, new Set());
+        map.get(ev).add(fn);
+      },
+      remove(ev, fn) {
+        map.get(ev)?.delete(fn);
+      },
+      emit(ev) {
+        for (const fn of map.get(ev) || []) fn();
+      },
+    };
+  };
+
+  const docEl = makeEl('html');
+  docEl.classList = { contains: () => false };
+  const head = makeEl('head', { parentElement: docEl });
+  const body = makeEl('body', { parentElement: docEl });
+
+  const pane = makeEl('main', {
+    rect: { left: 260, top: 40, right: 760, bottom: 790, width: 500, height: 750 },
+    computed: { borderRadius: '10px' },
+    matches: sel => sel.includes('main'),
+  });
+  body.appendChild(pane);
+
+  // Right sidebar sits beside pane (760..1190, 40..790), so measureInnerBox expands innerBox to 260..1190.
+  const rightPanel = makeEl('div', {
+    rect: { left: 760, top: 40, right: 1190, bottom: 790, width: 430, height: 750 },
+    computed: { borderRadius: '10px' },
+  });
+  body.appendChild(rightPanel);
+
+  // 1. Scrollable video container inside right sidebar: video extends below container bottom (400).
+  const scrollWrap = makeEl('div', {
+    rect: { left: 770, top: 60, right: 1180, bottom: 320, width: 410, height: 260 },
+    computed: { overflowY: 'auto' },
+  });
+  scrollWrap.scrollHeight = 800;
+  scrollWrap.clientHeight = 260;
+  rightPanel.appendChild(scrollWrap);
+
+  const sideVideo = makeEl('video', {
+    rect: { left: 780, top: 100, right: 1140, bottom: 400, width: 360, height: 300 },
+    computed: { borderRadius: '8px' },
+  });
+  scrollWrap.appendChild(sideVideo);
+
+  // Hidden and tiny videos should be ignored.
+  const hiddenVideo = makeEl('video', {
+    rect: { left: 780, top: 340, right: 1000, bottom: 480, width: 220, height: 140 },
+    computed: { display: 'none' },
+  });
+  rightPanel.appendChild(hiddenVideo);
+  const tinyVideo = makeEl('video', {
+    rect: { left: 780, top: 340, right: 820, bottom: 380, width: 40, height: 40 },
+  });
+  rightPanel.appendChild(tinyVideo);
+
+  // 2. Same-origin iframe containing a video (should be cut out and clipped) and an img (must NOT be cut out).
+  const frameDocListeners = makeListeners();
+  const frameDocEl = makeEl('html');
+  const frameBody = makeEl('body');
+  frameDocEl.appendChild(frameBody);
+  const frameVideo = makeEl('video', {
+    rect: { left: 10, top: 20, right: 320, bottom: 260, width: 310, height: 240 },
+    computed: { borderRadius: '6px' },
+  });
+  frameBody.appendChild(frameVideo);
+  const frameImg = makeEl('img', {
+    rect: { left: 10, top: 10, right: 200, bottom: 160, width: 190, height: 150 },
+  });
+  frameImg.complete = true;
+  frameImg.naturalWidth = 190;
+  frameBody.appendChild(frameImg);
+
+  const frameDoc = {
+    documentElement: frameDocEl,
+    querySelectorAll: sel => {
+      if (sel === 'video') return [frameVideo];
+      if (sel === 'img') return [frameImg];
+      return [];
+    },
+    addEventListener: (ev, fn) => frameDocListeners.add(ev, fn),
+    removeEventListener: (ev, fn) => frameDocListeners.remove(ev, fn),
+  };
+  const frameWin = {
+    getComputedStyle: el => el._computed || { display: 'block', visibility: 'visible', opacity: '1', overflowX: 'visible', overflowY: 'visible', borderRadius: '0px' },
+  };
+  const rightIframe = makeEl('iframe', {
+    rect: { left: 780, top: 350, right: 1060, bottom: 550, width: 280, height: 200 },
+  });
+  rightIframe.contentDocument = frameDoc;
+  rightIframe.contentWindow = frameWin;
+  rightPanel.appendChild(rightIframe);
+
+  // Cross-origin iframe throws on contentDocument access and should be skipped safely.
+  const crossIframe = makeEl('iframe', {
+    rect: { left: 780, top: 560, right: 1060, bottom: 660, width: 280, height: 100 },
+  });
+  Object.defineProperty(crossIframe, 'contentDocument', {
+    get() { throw new Error('SecurityError'); },
+  });
+  rightPanel.appendChild(crossIframe);
+
+  // 3. Visible webview + hidden webview + tiny webview.
+  const browserWebview = makeEl('webview', {
+    rect: { left: 780, top: 570, right: 1140, bottom: 770, width: 360, height: 200 },
+    computed: { borderRadius: '4px' },
+  });
+  rightPanel.appendChild(browserWebview);
+  const hiddenWebview = makeEl('webview', {
+    rect: { left: 780, top: 570, right: 1140, bottom: 770, width: 360, height: 200 },
+    computed: { visibility: 'hidden' },
+  });
+  rightPanel.appendChild(hiddenWebview);
+  const tinyWebview = makeEl('webview', {
+    rect: { left: 780, top: 570, right: 810, bottom: 600, width: 30, height: 30 },
+  });
+  rightPanel.appendChild(tinyWebview);
+
+  const docListeners = makeListeners();
+  const observedTargets = [];
+  let resizeDisconnectCount = 0;
+
+  globalThis.document = {
+    documentElement: docEl,
+    head,
+    body,
+    createElement: tag => makeEl(tag),
+    getElementById: id => body.children.find(c => c.id === id) || head.children.find(c => c.id === id) || null,
+    querySelector: sel => (sel.includes('main') ? pane : null),
+    querySelectorAll: sel => {
+      if (sel === 'img') return [];
+      if (sel === 'video') return [sideVideo, hiddenVideo, tinyVideo];
+      if (sel === 'webview') return [browserWebview, hiddenWebview, tinyWebview];
+      if (sel === 'iframe') return [rightIframe, crossIframe];
+      return [];
+    },
+    addEventListener: (ev, fn) => docListeners.add(ev, fn),
+    removeEventListener: (ev, fn) => docListeners.remove(ev, fn),
+  };
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.getComputedStyle = el => el._computed || { display: 'block', visibility: 'visible', opacity: '1', overflowX: 'visible', overflowY: 'visible', borderRadius: '0px', backgroundColor: 'rgb(255,255,255)' };
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.ResizeObserver = class {
+    observe(target) { observedTargets.push(target); }
+    disconnect() { resizeDisconnectCount += 1; }
+  };
+  globalThis.requestAnimationFrame = fn => { fn(); return 1; };
+  globalThis.cancelAnimationFrame = () => {};
+
+  const rt = createBgWallpaperRuntime(BG_WALLPAPER_CSS);
+  rt.applyWallpaper('wp-1', 'data:image/png;base64,AAAA');
+  rt.apply({ wallpaperKey: 'wp-1', innerOpacity: 20, outerOpacity: 35, blur: 0, focusX: 50, focusY: 50, zoom: 100 }, 'sig-video-1');
+
+  const root = body.children.find(c => c.id === 'agy-bg-wallpaper');
+  assert.ok(root, 'wallpaper root mounted');
+  const [outerLayer, innerLayer] = root.children;
+
+  // Scrollable sideVideo (780..1140, 100..400) clipped to scrollWrap bottom (320) -> radius cleared to 0.
+  assert.ok(innerLayer.style.clipPath.includes('M 780 100 H 1140 V 320 H 780 Z'), 'innerLayer cuts out scrollable video clipped to container');
+  // Hidden and tiny videos ignored.
+  assert.ok(!innerLayer.style.clipPath.includes('780 340 H 1000 V 480'), 'ignores display:none video');
+  assert.ok(!innerLayer.style.clipPath.includes('780 340 H 820 V 380'), 'ignores tiny video < 48px');
+
+  // Same-origin iframe video translated: fr(780,350) + (10..280, 20..200) -> (790..1060, 370..550), clipped to iframe bounds.
+  assert.ok(innerLayer.style.clipPath.includes('M 790 370 H 1060 V 550 H 790 Z'), 'innerLayer cuts out same-origin iframe video clipped to iframe');
+  // Same-origin iframe img must NOT be cut out: (790..980, 360..510).
+  assert.ok(!innerLayer.style.clipPath.includes('790 360 H 980 V 510'), 'does not cut out img inside same-origin iframe');
+
+  // Visible webview (780..1140, 570..770, radius 4px).
+  assert.ok(innerLayer.style.clipPath.includes('M 784 570 H 1136 A 4 4 0 0 1 1140 574 V 766'), 'innerLayer cuts out visible webview');
+  assert.ok(!innerLayer.style.clipPath.includes('780 570 H 810 V 600'), 'ignores tiny webview < 48px');
+
+  // Check media lifecycle listeners are registered on both main document and iframe document.
+  for (const ev of ['scroll', 'loadedmetadata', 'loadeddata', 'play']) {
+    assert.equal(docListeners.map.get(ev)?.size, 1, `registers ${ev} listener on main document`);
+    assert.equal(frameDocListeners.map.get(ev)?.size, 1, `registers ${ev} listener on iframe document`);
+  }
+
+  // 4. Switch to innerOp === outerOp: video is cut out from outerLayer, ResizeObserver observes video, scroll updates cutout.
+  observedTargets.length = 0;
+  rt.apply({ wallpaperKey: 'wp-1', innerOpacity: 30, outerOpacity: 30, blur: 0, focusX: 50, focusY: 50, zoom: 100 }, 'sig-video-2');
+  assert.ok(outerLayer.style.clipPath.includes('M 780 100 H 1140 V 320 H 780 Z'), 'outerLayer cuts out video when innerOp === outerOp');
+  assert.ok(observedTargets.includes(sideVideo), 'ResizeObserver observes video when innerOp === outerOp');
+  assert.ok(observedTargets.includes(browserWebview), 'ResizeObserver observes webview when innerOp === outerOp');
+  assert.ok(observedTargets.includes(rightIframe), 'ResizeObserver observes iframe hosting video');
+
+  // Move scrollable video up on scroll and verify scroll event updates the cutout.
+  sideVideo._rect = { left: 780, top: 70, right: 1140, bottom: 310, width: 360, height: 240 };
+  docListeners.emit('scroll');
+  assert.ok(outerLayer.style.clipPath.includes('M 788 70 H 1132 A 8 8 0 0 1 1140 78 V 302'), 'scroll event updates scrollable video cutout');
+
+  // 5. dispose() disconnects observers and removes all document & sub-document listeners.
+  const disconnectsBefore = resizeDisconnectCount;
+  rt.dispose();
+  assert.ok(resizeDisconnectCount > disconnectsBefore, 'dispose disconnects ResizeObserver');
+  for (const ev of ['scroll', 'loadedmetadata', 'loadeddata', 'play']) {
+    assert.equal(docListeners.map.get(ev)?.size || 0, 0, `dispose removes ${ev} listener from main document`);
+    assert.equal(frameDocListeners.map.get(ev)?.size || 0, 0, `dispose removes ${ev} listener from iframe document`);
+  }
+});

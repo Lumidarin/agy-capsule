@@ -1,4 +1,28 @@
 ﻿$ErrorActionPreference = 'Stop'
+
+# Opt into Per-Monitor DPI Awareness v2 before WPF/WinForms initializes so
+# Windows renders the pet window at native DPI instead of DWM-upscaling 96 DPI.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class AgyPetDpi {
+    private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+    private const int PROCESS_PER_MONITOR_DPI_AWARE = 2;
+
+    [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("shcore.dll")] private static extern int SetProcessDpiAwareness(int value);
+    [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+
+    public static void Enable() {
+        try { if (SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return; } catch { }
+        try { if (SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE) == 0) return; } catch { }
+        try { SetProcessDPIAware(); } catch { }
+    }
+}
+'@
+[AgyPetDpi]::Enable()
+
 Add-Type -AssemblyName PresentationFramework, System.Windows.Forms
 
 Add-Type -TypeDefinition @'
@@ -228,7 +252,8 @@ $xamlTemplate = @'
         Title="agy-capsule Desktop Pet" WindowStyle="None" ResizeMode="NoResize"
         SizeToContent="WidthAndHeight" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False"
-        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" TextOptions.TextFormattingMode="Ideal">
   <Window.Resources>
     <DropShadowEffect x:Key="Lift" BlurRadius="22" ShadowDepth="4" Direction="270" Opacity="@@SHADOW@@" Color="#000000"/>
     <Style x:Key="PillActionButton" TargetType="Button">
@@ -275,18 +300,19 @@ $xamlTemplate = @'
     </Style>
   </Window.Resources>
   <StackPanel Margin="22,18,22,22">
-    <!-- Top status bubble, centered directly above the character. -->
-    <Border Name="Bubble" Background="@@SURFACE@@" CornerRadius="22" Padding="18,10,20,11" MaxWidth="260"
-            HorizontalAlignment="Center" Margin="0,0,0,8" BorderBrush="@@LINE@@" BorderThickness="1"
-            Effect="{StaticResource Lift}">
-      <StackPanel>
-        <TextBlock Name="Title" Foreground="@@TEXT@@" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-          <Ellipse Name="StatusDot" Width="8" Height="8" Margin="0,1,7,0" VerticalAlignment="Center"/>
-          <TextBlock Name="Status" Foreground="@@SUB@@" FontSize="13" TextTrimming="CharacterEllipsis"/>
+    <!-- Top status bubble, centered directly above the character. Shadow sits on a sibling Border so text stays vector-sharp. -->
+    <Grid Name="Bubble" MaxWidth="260" HorizontalAlignment="Center" Margin="0,0,0,8">
+      <Border Background="@@SURFACE@@" CornerRadius="22" BorderBrush="@@LINE@@" BorderThickness="1" Effect="{StaticResource Lift}"/>
+      <Border BorderThickness="1" BorderBrush="Transparent" Padding="18,10,20,11">
+        <StackPanel>
+          <TextBlock Name="Title" Foreground="@@TEXT@@" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+            <Ellipse Name="StatusDot" Width="8" Height="8" Margin="0,1,7,0" VerticalAlignment="Center"/>
+            <TextBlock Name="Status" Foreground="@@SUB@@" FontSize="13" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
         </StackPanel>
-      </StackPanel>
-    </Border>
+      </Border>
+    </Grid>
     <!-- Near-invisible fill bridges the gap between the character and bottom pill so hover stays continuous. -->
     <StackPanel Background="#01000000" HorizontalAlignment="Center">
       <Border Name="Face" Width="84" Height="84" HorizontalAlignment="Center" Background="Transparent"
@@ -309,53 +335,57 @@ $xamlTemplate = @'
       <!-- Bottom dock: either the compact single-button pill (p1) or the expanded input bar (p2). -->
       <Grid Margin="0,8,0,0" HorizontalAlignment="Center">
         <!-- Compact pill: single New Chat button -->
-        <Border Name="Toolbar" Background="@@SURFACE@@" CornerRadius="22" Padding="8,4" HorizontalAlignment="Center"
-                BorderBrush="@@LINE@@" BorderThickness="1" Effect="{StaticResource Lift}" Opacity="0" IsHitTestVisible="False">
-          <Button Name="Compose" Style="{StaticResource PillActionButton}">
-            <Canvas Width="18" Height="18">
-              <Path Data="M 10,3 L 4.5,3 C 3.4,3 2.5,3.9 2.5,5 L 2.5,13.5 C 2.5,14.6 3.4,15.5 4.5,15.5 L 13,15.5 C 14.1,15.5 15,14.6 15,13.5 L 15,8"
-                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                    StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-              <Path Data="M 13.8,2.2 L 15.8,4.2 L 9.2,10.8 L 6.7,11.3 L 7.2,8.8 Z"
-                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                    StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-            </Canvas>
-          </Button>
-        </Border>
-        <!-- Expanded Codex-style pill composer -->
-        <Border Name="Composer" Width="340" Visibility="Collapsed" HorizontalAlignment="Center"
-                Background="@@SURFACE@@" BorderBrush="@@LINE@@" BorderThickness="1" CornerRadius="24"
-                Padding="18,7,8,7" Effect="{StaticResource Lift}">
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
-              <TextBlock Name="PromptHint" Foreground="@@PLACEHOLDER@@" FontSize="14" VerticalAlignment="Center"
-                         Margin="2,0,0,0" IsHitTestVisible="False"/>
-              <TextBox Name="Prompt" MinHeight="26" MaxHeight="110" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
-                       VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center"
-                       Background="Transparent" BorderThickness="0" Foreground="@@TEXT@@"
-                       CaretBrush="@@TEXT@@" FontSize="14" Padding="0,2" AutomationProperties.Name="First message"/>
-            </Grid>
-            <Button Name="Send" Grid.Column="1" Style="{StaticResource SendButton}" VerticalAlignment="Bottom">
-              <Canvas Width="14" Height="14">
-                <Path Data="M 7,11.5 L 7,2.5 M 3.2,6.3 L 7,2.5 L 10.8,6.3"
+        <Grid Name="Toolbar" HorizontalAlignment="Center" Opacity="0" IsHitTestVisible="False">
+          <Border Background="@@SURFACE@@" CornerRadius="22" BorderBrush="@@LINE@@" BorderThickness="1" Effect="{StaticResource Lift}"/>
+          <Border BorderThickness="1" BorderBrush="Transparent" Padding="8,4">
+            <Button Name="Compose" Style="{StaticResource PillActionButton}">
+              <Canvas Width="18" Height="18">
+                <Path Data="M 10,3 L 4.5,3 C 3.4,3 2.5,3.9 2.5,5 L 2.5,13.5 C 2.5,14.6 3.4,15.5 4.5,15.5 L 13,15.5 C 14.1,15.5 15,14.6 15,13.5 L 15,8"
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                      StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                <Path Data="M 13.8,2.2 L 15.8,4.2 L 9.2,10.8 L 6.7,11.3 L 7.2,8.8 Z"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
               </Canvas>
             </Button>
-          </Grid>
-        </Border>
+          </Border>
+        </Grid>
+        <!-- Expanded Codex-style pill composer -->
+        <Grid Name="Composer" Width="340" Visibility="Collapsed" HorizontalAlignment="Center">
+          <Border Background="@@SURFACE@@" BorderBrush="@@LINE@@" BorderThickness="1" CornerRadius="24" Effect="{StaticResource Lift}"/>
+          <Border BorderThickness="1" BorderBrush="Transparent" Padding="18,7,8,7">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                <TextBlock Name="PromptHint" Foreground="@@PLACEHOLDER@@" FontSize="14" VerticalAlignment="Center"
+                           Margin="2,0,0,0" IsHitTestVisible="False"/>
+                <TextBox Name="Prompt" MinHeight="26" MaxHeight="110" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
+                         VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center"
+                         Background="Transparent" BorderThickness="0" Foreground="@@TEXT@@"
+                         CaretBrush="@@TEXT@@" FontSize="14" Padding="0,2" AutomationProperties.Name="First message"/>
+              </Grid>
+              <Button Name="Send" Grid.Column="1" Style="{StaticResource SendButton}" VerticalAlignment="Bottom">
+                <Canvas Width="14" Height="14">
+                  <Path Data="M 7,11.5 L 7,2.5 M 3.2,6.3 L 7,2.5 L 10.8,6.3"
+                        Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                </Canvas>
+              </Button>
+            </Grid>
+          </Border>
+        </Grid>
       </Grid>
     </StackPanel>
     <!-- Subtle status/error pill shown only when sending or reporting an issue -->
-    <Border Name="NoticeBar" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,8,0,0"
-            Background="@@SURFACE@@" BorderBrush="@@LINE@@" BorderThickness="1" CornerRadius="14"
-            Padding="12,5" MaxWidth="340" Effect="{StaticResource Lift}">
-      <TextBlock Name="Feedback" Foreground="@@SUB@@" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"/>
-    </Border>
+    <Grid Name="NoticeBar" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,8,0,0" MaxWidth="340">
+      <Border Background="@@SURFACE@@" BorderBrush="@@LINE@@" BorderThickness="1" CornerRadius="14" Effect="{StaticResource Lift}"/>
+      <Border BorderThickness="1" BorderBrush="Transparent" Padding="12,5">
+        <TextBlock Name="Feedback" Foreground="@@SUB@@" FontSize="12" TextWrapping="Wrap" TextAlignment="Center"/>
+      </Border>
+    </Grid>
   </StackPanel>
 </Window>
 '@
@@ -438,9 +468,13 @@ function Show-Sprite([string]$state) {
     $frameTimer.Stop()
     if (-not $frameCache.ContainsKey($state)) {
         $loaded = @()
-        foreach ($dir in $petAssets.FrameDirs) {
-            $loaded = @(Read-StateFrames $dir $state)
-            if ($loaded.Count -gt 0) { break }
+        if ($state -eq 'approval' -and $petAssets.ApprovalFrames -and $petAssets.ApprovalFrames.Count -gt 0) {
+            $loaded = @($petAssets.ApprovalFrames)
+        } else {
+            foreach ($dir in $petAssets.FrameDirs) {
+                $loaded = @(Read-StateFrames $dir $state)
+                if ($loaded.Count -gt 0) { break }
+            }
         }
         $frameCache[$state] = $loaded
     }

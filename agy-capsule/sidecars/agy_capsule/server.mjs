@@ -475,7 +475,7 @@ async function readSelectedConversation(convId, allowLatest, subagentOnly = fals
   }
   touchActiveConversation(basename(dbPath, '.db'));
 
-  const snapshot = conversationCache.read(dbPath, wantsTurnMetrics(prefs));
+  const snapshot = conversationCache.read(dbPath, wantsTurnMetrics(prefs), wantsPetPhase(prefs));
   if (snapshot && !subagentOnly) observeConversationCompletion(basename(dbPath, '.db'), snapshot);
   // Desktop pet reads the same cache. Keep turn metrics hidden in the capsule
   // payload when their own setting is turned off.
@@ -507,6 +507,7 @@ const conversationCache = createSqliteSnapshotCache(readConversationSnapshot);
 const timelineCache = createSqliteSnapshotCache(readConversationTimeline);
 const THEME_HEX = Object.fromEntries(BUBBLE_COLOR_PRESETS.map(p => [p.id, p.hex]));
 const wantsTurnMetrics = prefs => prefs.showTurnMetrics || (petSupported && prefs.showDesktopPet);
+const wantsPetPhase = prefs => Boolean(petSupported && prefs.showDesktopPet);
 
 function readTimeline(convId) {
   const prefs = settingsStore.read();
@@ -1002,9 +1003,10 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     productRoots: conversationDirs.map(dir => dirname(dir)),
     needsCloudTelemetry: convId => {
       const prefs = settingsStore.read();
-      const needed = hasDeckConversationConsumer(prefs) || (isSidebarActive() && hasSidebarConversationConsumer(prefs));
+      const needed = hasDeckConversationConsumer(prefs) || (isSidebarActive() && hasSidebarConversationConsumer(prefs)) || wantsPetPhase(prefs);
       return needed && !resolveConversationDb(convId, false);
     },
+    wantsPetPhase: () => wantsPetPhase(settingsStore.read()),
     onCloudTelemetry: rememberCloudTelemetry,
     onStatus: state => cdpNotice.observe(state),
     onActivityState: active => { deckPageActive = active === true; syncQuotaActivity(); },
@@ -1048,7 +1050,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
       getContext: getPetContext,
       getTurn: id => {
         const path = resolveConversationDb(id, false);
-        return path ? conversationCache.read(path, true) : cloudTelemetryStore.read(id, true);
+        return path ? conversationCache.read(path, true, true) : cloudTelemetryStore.read(id, true);
       },
       newConversation: async (message, projectId) => {
         try {

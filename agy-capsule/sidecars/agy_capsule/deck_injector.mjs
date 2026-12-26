@@ -3263,17 +3263,20 @@ function installRuntime(owner, hash, vscodeSidebar) {
       sync(true);
       return true;
     },
-    readCloudTelemetry(caller, path, convId) {
+    readCloudTelemetry(caller, path, convId, includePetPhase = false) {
       if (caller < owner) return 'superseded';
       if (caller !== owner || disposed || path !== location.pathname || !convId) return false;
       const { panes } = sync();
       const matching = panes.filter(entry => entry.conversationId === convId);
       if (!panes.length && readHiddenMain()?.conversationId === convId) {
-        try { return readCloudTrajectory(convId); } catch { return null; }
+        try { return readCloudTrajectory(convId, null, includePetPhase === true); } catch { return null; }
       }
       if (!matching.length) return false;
-      if (!matching.some(entry => entry.view && conversationIdOf(entry.view) === convId)) return null;
-      try { return readCloudTrajectory(convId); } catch { return null; }
+      const pane = matching.find(entry => entry.view && conversationIdOf(entry.view) === convId);
+      if (!pane) return null;
+      let state;
+      try { state = readConversationState(pane.footer, convId); } catch {}
+      try { return readCloudTrajectory(convId, state, includePetPhase === true); } catch { return null; }
     },
     apply(next, path, caller, id, paneKey) {
       if (caller < owner) return 'superseded';
@@ -3688,7 +3691,8 @@ export function startDeckInjector(inspect, options = {}) {
           if (!panes.length && options.vscodeSidebar && list.length === 1 && isConversationId(state.conversationId)) {
             const id = state.conversationId;
             if (options.needsCloudTelemetry?.(id)) {
-              const cloud = await run(`globalThis.__agyCapsuleDeck?.readCloudTelemetry(${owner},${JSON.stringify(state.path)},${JSON.stringify(id)})`);
+              const wantPet = Boolean(options.wantsPetPhase?.());
+              const cloud = await run(`globalThis.__agyCapsuleDeck?.readCloudTelemetry(${owner},${JSON.stringify(state.path)},${JSON.stringify(id)},${wantPet})`);
               if (cloud === 'superseded') return await supersede();
               if (stopped || entry.closed || context !== entry.context || cloud === false) continue;
               if (cloud === null || cloud?.conversationId === id) options.onCloudTelemetry?.(id, cloud);
@@ -3733,7 +3737,8 @@ export function startDeckInjector(inspect, options = {}) {
             }
             if (mainId && !cloudRead.has(mainId) && options.needsCloudTelemetry?.(mainId)) {
               cloudRead.add(mainId);
-              const cloud = await run(`globalThis.__agyCapsuleDeck?.readCloudTelemetry(${owner},${JSON.stringify(state.path)},${JSON.stringify(mainId)})`);
+              const wantPet = Boolean(options.wantsPetPhase?.());
+              const cloud = await run(`globalThis.__agyCapsuleDeck?.readCloudTelemetry(${owner},${JSON.stringify(state.path)},${JSON.stringify(mainId)},${wantPet})`);
               if (cloud === 'superseded') return await supersede();
               if (stopped) break;
               if (entry.closed || context !== entry.context || cloud === false) { contextInvalidated = true; break; }

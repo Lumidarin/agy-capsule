@@ -82,21 +82,22 @@ export function createSqliteSnapshotCache(readSnapshot) {
   }
   return {
     health(path) { return entries.get(path)?.failures >= 10 ? { code: 'S4' } : null; },
-    read(path, includeTurnMetrics = true) {
+    read(path, includeTurnMetrics = true, includePetPhase = false) {
       const stamp = sqlitePairStamp(path);
       if (!stamp) {
         entries.delete(path);
         return null;
       }
       const key = stamp.key;
+      const petPhase = Boolean(includePetPhase);
       const cached = entries.get(path);
-      const previous = cached?.includeTurnMetrics === includeTurnMetrics ? cached : null;
+      const previous = cached?.includeTurnMetrics === includeTurnMetrics && Boolean(cached?.includePetPhase) === petPhase ? cached : null;
       if (!cached?.failures && previous?.key === key) return previous.value;
       try {
-        const value = readSnapshot(path, includeTurnMetrics);
+        const value = readSnapshot(path, includeTurnMetrics, petPhase);
         // Stamp BEFORE reading: a concurrent write must be retried next poll,
         // not accidentally cached as already consumed.
-        remember(path, { key, includeTurnMetrics, value, failures: 0 });
+        remember(path, { key, includeTurnMetrics, includePetPhase: petPhase, value, failures: 0 });
         return value;
       } catch {
         // An unready/temporarily busy DB may reuse only its own last good value for the same mode.

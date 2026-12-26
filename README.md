@@ -149,7 +149,7 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 
 桌宠显示在聊天区底部的渐变和 `/` 命令菜单上方。点击重叠处会触发桌宠互动。若挡住命令，可用滑条移开。
 
-☑ **Windows 桌面**：独立于输入框的小桌宠，可以拖动位置，查看当前会话活动或发起新对话，仅 Windows 支持。将[自定义图集或逐帧图片](docs/windows-desktop-pet.md#自定义素材更新不覆盖)放在用户配置目录，更新插件时会保留。
+☑ **Windows 桌面**：Gemini 坐在笔记本前，用七组 24 fps 动作跟随当前会话。她会在等待时托腮、工作时打字、完成后伸懒腰再检查结果。可以拖动位置或点击发起新对话。将[自定义图集或逐帧图片](docs/windows-desktop-pet.md#自定义素材更新不覆盖)放在用户配置目录，更新插件时会保留。
 
 <p align="center">
   <img src="assets/readme/gemini-pet.gif" width="210" alt="Windows 桌面上的 Gemini 桌宠动作演示" />

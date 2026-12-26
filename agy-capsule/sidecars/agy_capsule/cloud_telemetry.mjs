@@ -1,15 +1,11 @@
-import { summarizeGeneration, summarizeTurnSpeed, summarizeTurnQueue, isLookupToolCall, isUserPromptToolCall } from './metrics.mjs';
+import { summarizeGeneration, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
 import { summarizeTurnMetrics } from './turn_metrics.mjs';
 import { classifyRequestError } from './errors.mjs';
 
 // Runs inside the Antigravity renderer via buildRuntimeBundle().
 // Must remain self-contained (no module imports or outer closures).
-export function readCloudTrajectory(conversationId) {
+export function readCloudTrajectory(conversationId, state = null, includePetPhase = false) {
   if (!conversationId || typeof conversationId !== 'string') return null;
-  const rootEl = document.getElementById('root') || document.body?.firstElementChild;
-  if (!rootEl) return null;
-  const fiberKey = Object.keys(rootEl).find(k => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
-  if (!fiberKey) return null;
 
   const toNum = value => {
     if (value === null || value === undefined || value === '') return 0;
@@ -51,91 +47,115 @@ export function readCloudTrajectory(conversationId) {
     return sec + nanos / 1e9;
   };
 
-  const container = rootEl[fiberKey];
-  const seen = new WeakSet();
-  const queue = [container?.stateNode?.current ?? container];
-  let slice = null;
-  let offset = null;
-  for (let i = 0; i < queue.length && i < 6000; i++) {
-    const fiber = queue[i];
-    if (!fiber || seen.has(fiber)) continue;
-    seen.add(fiber);
-    const ts = fiber.memoizedProps?.trajectorySlice;
-    if (ts?.conversationId === conversationId && Array.isArray(ts.stepsInSlice)) {
-      const meta = ts.metadata;
-      if (meta?.parentConversationId || meta?.subagentSpec || meta?.nestingDepth > 0) return null;
-      // A retained prefix cannot identify the latest request; prefer a full slice over a tail.
-      const start = tailStart(ts.stepsInSlice.length, ts.totalStepsLength, ts.stepsSlice?.startIndex);
-      if (meta && start !== null && (offset === null || start < offset)) {
-        slice = ts;
-        offset = start;
-        if (offset === 0) break;
-      }
+  // A remote conversation may share its window with local chats. Its own
+  // composer can have the full trajectory even when the mounted list does not.
+  const active = state?.conversationId === conversationId && state.trajectorySlice?.conversationId === conversationId
+    ? state.trajectorySlice : null;
+  const isChild = meta => meta?.parentConversationId || meta?.subagentSpec || meta?.nestingDepth > 0;
+  const startOf = ts => ts?.metadata && Array.isArray(ts.stepsInSlice)
+    ? tailStart(ts.stepsInSlice.length, ts.totalStepsLength, ts.stepsSlice?.startIndex) : null;
+  if (isChild(active?.metadata)) return null;
+  let offset = startOf(active);
+  let slice = offset === null ? null : active;
+  if (offset !== 0) {
+    const root = document.getElementById('root') || document.body?.firstElementChild;
+    const key = Object.keys(root || {}).find(k => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
+    const container = root?.[key];
+    const seen = new WeakSet();
+    const queue = [container?.stateNode?.current ?? container];
+    for (let i = 0; i < queue.length && i < 6000; i++) {
+      const fiber = queue[i];
+      if (!fiber || seen.has(fiber)) continue;
+      seen.add(fiber);
+      if (fiber.child) queue.push(fiber.child);
+      if (fiber.sibling) queue.push(fiber.sibling);
+      const ts = fiber.memoizedProps?.trajectorySlice;
+      if (ts?.conversationId !== conversationId) continue;
+      if (isChild(ts.metadata)) return null;
+      if (active && Number.isSafeInteger(active.totalStepsLength) && ts.totalStepsLength !== active.totalStepsLength) continue;
+      const start = startOf(ts);
+      if (start === null || (offset !== null && start >= offset)) continue;
+      slice = ts;
+      offset = start;
+      if (offset === 0) break;
     }
-    if (fiber.child) queue.push(fiber.child);
-    if (fiber.sibling) queue.push(fiber.sibling);
   }
   if (!slice) return null;
 
-  const parseObj = raw => {
-    if (raw && typeof raw === 'object') return raw;
-    if (typeof raw !== 'string') return null;
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch { return null; }
-  };
-  const findPlanner = step => {
-    if (!step || typeof step !== 'object') return null;
-    if (step.plannerResponse && typeof step.plannerResponse === 'object') return step.plannerResponse;
-    if (step.planner_response && typeof step.planner_response === 'object') return step.planner_response;
-    for (const v of Object.values(step)) {
-      if (v && typeof v === 'object' && (v.case === 'plannerResponse' || v.case === 'planner_response') && v.value && typeof v.value === 'object') {
-        return v.value;
-      }
-    }
-    return null;
-  };
-  const slimTool = (tc, mode) => {
-    const name = typeof tc?.name === 'string' ? tc.name : '';
-    if (!name) return null;
-    const lower = name.toLowerCase();
-    const rawArgs = tc.argumentsJson ?? tc.arguments_json ?? tc.arguments;
-    let args = '';
-    if (mode === 'active') {
-      if (lower === 'invoke_subagent') {
-        const p = parseObj(rawArgs);
-        if (typeof p?.TypeName === 'string' && p.TypeName.length <= 64) args = JSON.stringify({ TypeName: p.TypeName });
-      } else if (lower === 'call_mcp_tool') {
-        const p = parseObj(rawArgs);
-        if (typeof p?.ToolName === 'string' && p.ToolName.length <= 128) args = JSON.stringify({ ToolName: p.ToolName });
-      } else if (lower === 'run_command') {
-        const p = parseObj(rawArgs);
-        const cmd = p?.CommandLine ?? p?.command ?? p?.cmd;
-        if (typeof cmd === 'string' && cmd.length > 0 && cmd.length <= 512) args = JSON.stringify({ CommandLine: cmd });
-      }
-    } else if (mode === 'pending') {
-      if (lower === 'notify_user') {
-        const p = parseObj(rawArgs);
-        if (p?.BlockedOnUser === true) args = '{"BlockedOnUser":true}';
-      } else if (lower === 'write_file' || lower === 'edit_file') {
-        const p = parseObj(rawArgs);
-        if (p?.ArtifactMetadata?.RequestFeedback === true || p?.RequestFeedback === true) {
-          args = '{"RequestFeedback":true}';
+  const wantPetPhase = includePetPhase === true;
+  let lastRelevantIdx = null;
+  let parseObj = null;
+  let findPlanner = null;
+  let isLookupTool = null;
+  let isPromptTool = null;
+  if (wantPetPhase) {
+    const lookupNames = new Set([
+      'read_file', 'view_file', 'view_file_outline', 'view_code_item',
+      'grep_search', 'find_by_name', 'list_dir',
+      'search_web', 'read_url_content', 'search_marketplace',
+      'read_resource', 'list_resources', 'list_plugin_accounts',
+    ]);
+    parseObj = raw => {
+      if (raw && typeof raw === 'object') return raw;
+      if (typeof raw !== 'string') return null;
+      try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch { return null; }
+    };
+    findPlanner = step => {
+      if (!step || typeof step !== 'object') return null;
+      if (step.plannerResponse && typeof step.plannerResponse === 'object') return step.plannerResponse;
+      if (step.planner_response && typeof step.planner_response === 'object') return step.planner_response;
+      for (const v of Object.values(step)) {
+        if (v && typeof v === 'object' && (v.case === 'plannerResponse' || v.case === 'planner_response') && v.value && typeof v.value === 'object') {
+          return v.value;
         }
       }
+      return null;
+    };
+    isLookupTool = tc => {
+      const n = typeof tc?.name === 'string' ? tc.name.toLowerCase() : '';
+      if (!n) return false;
+      if (lookupNames.has(n)) return true;
+      if (/(^|_)(read|view|grep|find|search|list|fetch|query|lookup)($|_)/.test(n)) return true;
+      const rawArgs = tc.argumentsJson ?? tc.arguments_json ?? tc.arguments;
+      if (n === 'invoke_subagent') {
+        const p = parseObj(rawArgs);
+        return /^(research|browser)$/i.test(String(p?.TypeName || ''));
+      }
+      if (n === 'call_mcp_tool') {
+        const p = parseObj(rawArgs);
+        return /^(read_text|query|snapshot|fetch|navigate|search|list_databases|reference)$/i.test(String(p?.ToolName || ''));
+      }
+      if (n === 'run_command') {
+        const p = parseObj(rawArgs);
+        const cmd = String(p?.CommandLine ?? p?.command ?? p?.cmd ?? '');
+        if (!cmd || /[;&|><`\r\n]|\$?\(/.test(cmd)) return false;
+        return /^\s*(rg|fd|grep|findstr|dir|ls|cat|type|head|tail|Get-Content|Get-ChildItem|Select-String|where\.exe|git\s+(status|log|diff|show|branch))\b/i.test(cmd);
+      }
+      return false;
+    };
+    isPromptTool = tc => {
+      const n = typeof tc?.name === 'string' ? tc.name.toLowerCase() : '';
+      if (!n) return false;
+      if (n === 'ask_question') return true;
+      if (n === 'notify_user' || n === 'write_file' || n === 'edit_file') {
+        const p = parseObj(tc.argumentsJson ?? tc.arguments_json ?? tc.arguments);
+        if (!p) return false;
+        if (n === 'notify_user') return p.BlockedOnUser === true;
+        return p.ArtifactMetadata?.RequestFeedback === true || p.RequestFeedback === true;
+      }
+      return false;
+    };
+    for (let i = slice.stepsInSlice.length - 1; i >= 0; i--) {
+      const s = slice.stepsInSlice[i];
+      const st = toNum(s?.type);
+      const ss = toNum(s?.status);
+      if ((st === 14 && ss === 11) || st === 101 || st === 17) continue;
+      lastRelevantIdx = offset + i;
+      break;
     }
-    return args ? { name, args } : { name };
-  };
-
-  let lastRelevantIdx = null;
-  for (let i = slice.stepsInSlice.length - 1; i >= 0; i--) {
-    const s = slice.stepsInSlice[i];
-    const st = toNum(s?.type);
-    const ss = toNum(s?.status);
-    if ((st === 14 && ss === 11) || st === 101 || st === 17) continue;
-    lastRelevantIdx = offset + i;
-    break;
   }
 
   const steps = slice.stepsInSlice.map((step, i) => {
@@ -147,25 +167,25 @@ export function readCloudTrajectory(conversationId) {
     const idx = offset + i;
     const stepType = toNum(step?.type);
     const status = toNum(step?.status);
-    const activeTool = stepType !== 14 && stepType !== 15 && (status === 1 || status === 2 || status === 8 || status === 9 || status === 11)
-      ? slimTool(m.toolCall || m.tool_call, 'active')
-      : null;
+    let lookupTool = false;
     let isThinkingOnly = false;
-    let hasPendingToolCalls = false;
-    let pendingTools = null;
-    if (stepType === 15 && (status === 8 || (status === 3 && idx === lastRelevantIdx))) {
-      const pr = findPlanner(step);
-      if (pr) {
-        const rawCalls = Array.isArray(pr.toolCalls) ? pr.toolCalls : (Array.isArray(pr.tool_calls) ? pr.tool_calls : []);
-        if (status === 8) {
-          const reply = [pr.response, pr.modifiedResponse, pr.modified_response]
-            .find(v => typeof v === 'string' && v.trim()) || '';
-          const thinking = typeof pr.thinking === 'string' ? pr.thinking.trim() : '';
-          isThinkingOnly = Boolean(thinking) && !reply && rawCalls.length === 0;
-        } else if (status === 3 && rawCalls.length > 0) {
-          hasPendingToolCalls = true;
-          const mapped = rawCalls.map(tc => slimTool(tc, 'pending')).filter(Boolean);
-          if (mapped.length > 0) pendingTools = mapped;
+    let hasUserPromptTool = false;
+    if (wantPetPhase) {
+      if (stepType !== 14 && stepType !== 15 && (status === 1 || status === 2 || status === 8 || status === 9 || status === 11)) {
+        lookupTool = isLookupTool(m.toolCall || m.tool_call);
+      }
+      if (stepType === 15 && (status === 8 || (status === 3 && idx === lastRelevantIdx))) {
+        const pr = findPlanner(step);
+        if (pr) {
+          const rawCalls = Array.isArray(pr.toolCalls) ? pr.toolCalls : (Array.isArray(pr.tool_calls) ? pr.tool_calls : []);
+          if (status === 8) {
+            const reply = [pr.response, pr.modifiedResponse, pr.modified_response]
+              .find(v => typeof v === 'string' && v.trim()) || '';
+            const thinking = typeof pr.thinking === 'string' ? pr.thinking.trim() : '';
+            isThinkingOnly = Boolean(thinking) && !reply && rawCalls.length === 0;
+          } else if (status === 3 && rawCalls.length > 0) {
+            hasUserPromptTool = rawCalls.some(isPromptTool);
+          }
         }
       }
     }
@@ -173,10 +193,9 @@ export function readCloudTrajectory(conversationId) {
       idx,
       stepType,
       status,
-      ...(activeTool && { toolName: activeTool.name, ...(activeTool.args && { toolArgs: activeTool.args }) }),
+      ...(lookupTool && { isLookupTool: true }),
       ...(isThinkingOnly && { isThinkingOnly: true }),
-      ...(hasPendingToolCalls && { hasPendingToolCalls: true }),
-      ...(pendingTools && { pendingTools }),
+      ...(hasUserPromptTool && { hasUserPromptTool: true }),
       createdAtMs: tsMs(m.createdAt),
       viewableAtMs: tsMs(m.viewableAt),
       finishedGeneratingAtMs: tsMs(m.finishedGeneratingAt),
@@ -192,6 +211,18 @@ export function readCloudTrajectory(conversationId) {
       retryErrors,
     };
   });
+
+  // Some hosts omit modelInfo on the step. Only borrow the limit for the
+  // matching request, never the host's estimate of tokens used.
+  const usage = active && state.contextWindowUsage;
+  if (usage && !usage.estimatedAfterCompaction && Number.isSafeInteger(usage.maxContextTokens) &&
+      usage.maxContextTokens > 0 && Number.isSafeInteger(usage.generatorMetadataIndex) &&
+      usage.generatorMetadataIndex >= 0 && usage.generatorMetadataIndex + 1 === active.totalGeneratorMetadataLength) {
+    const latest = steps.findLast(step => step.hasUsage);
+    if (latest && !latest.maxContextTokens && latest.idx === usage.lastStepIndex) {
+      latest.maxContextTokens = usage.maxContextTokens;
+    }
+  }
 
   // The renderer often only holds the final generator record. It is evidence for
   // one request, never for the rest of the turn. Don't walk back to an older timing.
@@ -251,15 +282,6 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     completedAtMs: timedStep.finishedGeneratingAtMs || timedStep.completedAtMs || 0,
   } : null;
 
-  const stepIsLookupTool = step => Boolean(step.isLookupTool) || (
-    step.stepType !== 14 && step.stepType !== 15 && ACTIVE_STATUSES.has(step.status) &&
-    isLookupToolCall(step.toolName, step.toolArgs)
-  );
-  const stepHasPendingTools = step => Boolean(step.hasPendingToolCalls) || (Array.isArray(step.pendingTools) && step.pendingTools.length > 0);
-  const stepHasPromptTool = step => Boolean(step.hasUserPromptTool) || (
-    Array.isArray(step.pendingTools) && step.pendingTools.some(tc => isUserPromptToolCall(tc?.name, tc?.args))
-  );
-
   const requestOnly = () => {
     const tailUserIdx = steps.findLastIndex(step => step.stepType === 14 && step.status !== 11);
     const tailScope = tailUserIdx >= 0 ? steps.slice(tailUserIdx) : steps;
@@ -273,10 +295,9 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
       (!ex.executionId || !lastRelevant.executionId || ex.executionId === lastRelevant.executionId)
     ));
     let petPhase = null;
-    let petPendingToolSinceMs = null;
     if (activeSteps.some(step => step.status === 9)) {
       petPhase = 'approval';
-    } else if (activeTools.length > 0 && activeTools.every(stepIsLookupTool)) {
+    } else if (activeTools.length > 0 && activeTools.every(step => Boolean(step.isLookupTool))) {
       petPhase = 'thinking';
     } else if (streamingPlanners.length > 0 && streamingPlanners.every(step => Boolean(step.isThinkingOnly))) {
       petPhase = 'thinking';
@@ -286,17 +307,12 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
       petPhase = 'running';
     } else if (pendingPlanner) {
       petPhase = 'thinking';
-    } else if (!tailEnded && lastRelevant?.stepType === 15 && lastRelevant.status === 3) {
-      if (stepHasPromptTool(lastRelevant)) {
-        petPhase = 'approval';
-      } else if (stepHasPendingTools(lastRelevant)) {
-        petPendingToolSinceMs = (lastRelevant.completedAtMs || lastRelevant.finishedGeneratingAtMs) || null;
-      }
+    } else if (!tailEnded && lastRelevant?.stepType === 15 && lastRelevant.status === 3 && Boolean(lastRelevant.hasUserPromptTool)) {
+      petPhase = 'approval';
     }
     return {
       // A verified tail can still show a live phase before usage records arrive.
       petPhase,
-      ...(petPendingToolSinceMs ? { petPendingToolSinceMs } : {}),
       requestTimingAvailable,
       generation: requestTimingAvailable ? requestGeneration : summarizeGeneration(),
       turnSpeed: timedSpeed,
@@ -334,10 +350,9 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
         idx: step.idx,
         step_type: step.stepType,
         status: step.status,
-        isLookupTool: stepIsLookupTool(step),
+        isLookupTool: Boolean(step.isLookupTool),
         isThinkingOnly: Boolean(step.isThinkingOnly),
-        hasPendingToolCalls: stepHasPendingTools(step),
-        hasUserPromptTool: stepHasPromptTool(step),
+        hasUserPromptTool: Boolean(step.hasUserPromptTool),
         completedAtMs: completed,
         recordedCompletedAtMs: recordedCompleted,
         createdAtMs: step.createdAtMs || null,

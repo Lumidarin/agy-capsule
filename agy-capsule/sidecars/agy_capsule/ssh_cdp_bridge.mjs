@@ -75,7 +75,7 @@ export function tokenizeShellArgs(cmdline) {
 
 // Extract target host and safe connection options from an Antigravity-managed
 // SSH process command line (ignoring our own -R bridge tunnels).
-export function parseAntigravitySshCommand(cmdline) {
+export function parseAntigravitySshCommand(cmdline, { desktopParent = false } = {}) {
   if (typeof cmdline !== 'string') return null;
   const tokens = tokenizeShellArgs(cmdline);
   if (tokens.length < 2) return null;
@@ -143,7 +143,12 @@ export function parseAntigravitySshCommand(cmdline) {
     remoteArgs[1] === '-s' &&
     (hasRemoteCommandNone || (hasLoopbackSocks && hasExitOnForwardFailure));
 
-  if (!hasHubMarker && !isAntigravityHubTunnel) return null;
+  // A bare bash command also occurs in unrelated SSH clients. Only the
+  // desktop process that owns this sidecar can opt this exact form in.
+  const desktopBash = desktopParent === true && tokens.length === 6 &&
+    tokens[1] === '-T' && tokens[2] === '-D' && /^[1-9]\d{0,4}$/.test(tokens[3]) &&
+    Number(tokens[3]) <= 65535 && targetIdx === 4 && remoteArgs[0] === 'bash';
+  if (!hasHubMarker && !isAntigravityHubTunnel && !desktopBash) return null;
   return { target, extraArgs };
 }
 
@@ -197,8 +202,19 @@ async function listAntigravitySshTargets(platform, execFileImpl) {
   try {
     let stdout = '';
     if (platform === 'win32') {
-      const script = "Get-CimInstance Win32_Process -Filter \"Name='ssh.exe'\" -ErrorAction SilentlyContinue | ForEach-Object { $_.CommandLine }";
+      const script = `
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
+          $desktopParent = $false
+          if ($_.CommandLine -match ' bash\\s*$') {
+            $parent = Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue
+            $desktopParent = $parent -and $parent.ProcessName -eq 'Antigravity' -and
+              $parent.Path -eq $env:AGY_CAPSULE_HOST_EXE -and $parent.StartTime -le $_.CreationDate
+          }
+          [pscustomobject]@{ command = $_.CommandLine; desktopParent = $desktopParent } | ConvertTo-Json -Compress
+        }`;
       const res = await execFileImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        env: { ...process.env, AGY_CAPSULE_HOST_EXE: process.execPath },
         encoding: 'utf8', timeout: 3000, windowsHide: true, maxBuffer: 256 * 1024,
       });
       stdout = String(res?.stdout || '');
@@ -211,7 +227,9 @@ async function listAntigravitySshTargets(platform, execFileImpl) {
     const found = [];
     const seen = new Set();
     for (const line of stdout.split(/\r?\n/)) {
-      const parsed = parseAntigravitySshCommand(line);
+      if (!line.trim()) continue;
+      const record = platform === 'win32' ? JSON.parse(line) : { command: line };
+      const parsed = parseAntigravitySshCommand(record.command, record);
       if (!parsed) continue;
       const key = JSON.stringify([parsed.target, parsed.extraArgs]);
       if (seen.has(key)) continue;

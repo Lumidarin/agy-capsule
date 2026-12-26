@@ -39,57 +39,6 @@ function latestMeasuredSpeed(requests, steps, userStepIndex = null) {
 
 const ACTIVE_STEP_STATUSES = new Set([1, 2, 8, 9, 11]);
 
-const LOOKUP_TOOLS = new Set([
-  'read_file', 'view_file', 'view_file_outline', 'view_code_item',
-  'grep_search', 'find_by_name', 'list_dir',
-  'search_web', 'read_url_content', 'search_marketplace',
-  'read_resource', 'list_resources', 'list_plugin_accounts',
-]);
-
-export function isLookupToolCall(name, argsText = '') {
-  const n = String(name || '').toLowerCase();
-  if (!n) return false;
-  if (LOOKUP_TOOLS.has(n)) return true;
-  if (/(^|_)(read|view|grep|find|search|list|fetch|query|lookup)($|_)/.test(n)) return true;
-  if (n === 'invoke_subagent') {
-    try {
-      const parsed = JSON.parse(argsText);
-      return /^(research|browser)$/i.test(String(parsed?.TypeName || ''));
-    } catch { return false; }
-  }
-  if (n === 'call_mcp_tool') {
-    try {
-      const parsed = JSON.parse(argsText);
-      return /^(read_text|query|snapshot|fetch|navigate|search|list_databases|reference)$/i.test(String(parsed?.ToolName || ''));
-    } catch { return false; }
-  }
-  if (n === 'run_command') {
-    let cmd = '';
-    try {
-      const parsed = JSON.parse(argsText);
-      cmd = String(parsed?.CommandLine ?? parsed?.command ?? parsed?.cmd ?? '');
-    } catch { return false; }
-    if (!cmd || /[;&|><`\r\n]|\$?\(/.test(cmd)) return false;
-    return /^\s*(rg|fd|grep|findstr|dir|ls|cat|type|head|tail|Get-Content|Get-ChildItem|Select-String|where\.exe|git\s+(status|log|diff|show|branch))\b/i.test(cmd);
-  }
-  return false;
-}
-
-export function isUserPromptToolCall(name, argsText = '') {
-  const n = String(name || '').toLowerCase();
-  if (!n) return false;
-  if (n === 'ask_question') return true;
-  if (n === 'notify_user' || n === 'write_file' || n === 'edit_file') {
-    try {
-      const parsed = JSON.parse(argsText);
-      if (!parsed || typeof parsed !== 'object') return false;
-      if (n === 'notify_user') return parsed.BlockedOnUser === true;
-      return parsed.ArtifactMetadata?.RequestFeedback === true || parsed.RequestFeedback === true;
-    } catch { return false; }
-  }
-  return false;
-}
-
 export function summarizeTurnSpeed(requests, steps, userStepIndex) {
   if (!Number.isInteger(userStepIndex)) return null;
   return {
@@ -208,7 +157,6 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
   // Status and timing records can arrive in different snapshots.
   const waitingPendingPlanner = Boolean(pendingPlanner && !coveredSteps.has(pendingPlanner.idx) && !validEpoch(pendingPlanner.generatingAtMs));
   let waitingSinceMs = null;
-  let pendingToolSinceMs = null;
   let hasPromptToolWait = false;
   if (!turnTerminal && !hasActiveTool && !hasStreamingPlanner) {
     if (pendingPlanner) {
@@ -223,9 +171,8 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
           waitingSinceMs = validEpoch(last.inputStartedAtMs);
         } else if (last.step_type !== 15 || last.status === 3) {
           waitingSinceMs = validEpoch(last.recordedCompletedAtMs) || validEpoch(last.terminalAtMs);
-          if (last.step_type === 15 && last.status === 3) {
-            if (last.hasUserPromptTool) hasPromptToolWait = true;
-            if (last.hasPendingToolCalls) pendingToolSinceMs = waitingSinceMs;
+          if (last.step_type === 15 && last.status === 3 && last.hasUserPromptTool) {
+            hasPromptToolWait = true;
           }
         }
       }
@@ -236,7 +183,6 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
     userStepIndex,
     waits,
     waitingSinceMs,
-    pendingToolSinceMs,
     hasApprovalWait: hasApprovalWait || hasPromptToolWait,
     hasPendingPlanner: waitingPendingPlanner,
     hasStreamingPlanner,

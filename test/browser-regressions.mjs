@@ -288,6 +288,46 @@ await test('Injected cloud reader runs without imports and rejects stale compose
   assert.equal(await read(owner), false, 'a main view swap invalidates the pending read even without a route change');
 });
 
+await test('Shared window uses its exact remote composer when the page tree only has a tail, then switches back', async () => {
+  const browser = await chromium.launch(launch);
+  try {
+    const page = await browser.newPage();
+    const local = '11111111-1111-1111-1111-111111111111', remote = '22222222-2222-2222-2222-222222222222';
+    await page.setContent(`<main id="root" data-testid="conversation-view" data-cascade-id="${local}"><div class="agy-composer-footer"><div><button>Model</button></div></div></main>`);
+    await page.evaluate(buildRuntimeBundle(owner).code);
+    const context = page.locator('[data-k="pillCtx"]');
+    const data = snapshot();
+    await apply(page, data);
+    assert.equal(await context.innerText(), '50%');
+    await page.evaluate(remote => {
+      const main = document.querySelector('main');
+      main.dataset.cascadeId = remote;
+      const step = {type: 15, status: 3, metadata: {modelUsage: {inputTokens: 1200, cacheReadTokens: 8800}}};
+      const full = { conversationId: remote, metadata: {}, totalStepsLength: 2, totalGeneratorMetadataLength: 1,
+        stepsInSlice: [{type: 14, status: 3}, step] };
+      main.__reactContainer$fixture = {memoizedProps: {trajectorySlice: {...full, stepsInSlice: [step], stepsSlice: { startIndex: -1 }}}};
+      const state = {conversationId: remote, trajectorySlice: full,
+        contextWindowUsage: {lastStepIndex: 1, generatorMetadataIndex: 0, maxContextTokens: 50000, estimatedTokensUsed: 10240}};
+      const provider = {getState: () => state};
+      main.querySelector('.agy-composer-footer > div').__reactFiber$fixture = {
+        memoizedProps: {value: {getAgentStates: () => new Map([[remote, {provider}]])}},
+      };
+    }, remote);
+    const read = () => page.evaluate(({owner, remote}) =>
+      __agyCapsuleDeck.readCloudTelemetry(owner, location.pathname, remote), {owner, remote});
+    const sample = readCloudConversationSnapshot(await read());
+    assert.equal(sample.cachedIn, 8800);
+    await apply(page, { ...sample, prefs: data.prefs });
+    assert.equal(await context.innerText(), '20%');
+    await page.locator('main').evaluate((el, id) => { el.dataset.cascadeId = id; }, local);
+    assert.equal(await read(), false);
+    await apply(page, data);
+    assert.equal(await context.innerText(), '50%');
+  } finally {
+    await browser.close();
+  }
+});
+
 await test('Cloud-only timing suppression leaves no space and clears when local data returns', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());
@@ -1400,11 +1440,26 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     const image = pet.locator('img');
     await image.waitFor({ timeout: 2500 });
     const bounds = await box.boundingBox();
+    await box.evaluate(el => {
+      window.petDrags = { starts: 0, drops: 0 };
+      document.addEventListener('dragstart', () => window.petDrags.starts++, true);
+      el.addEventListener('dragover', event => event.preventDefault());
+      el.addEventListener('drop', event => { event.preventDefault(); window.petDrags.drops++; });
+    });
+    const dragPetToComposer = async () => {
+      const rect = await image.boundingBox();
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + 80, bounds.y + 50, { steps: 10 });
+      await page.mouse.up();
+      assert.deepEqual(await page.evaluate(() => window.petDrags), { starts: 0, drops: 0 });
+    };
     for (const position of [0, 25, 50, 100]) {
       await page.evaluate(value => placePet(value, false), position);
       assert.equal((await pet.boundingBox()).x, bounds.x + (bounds.width - 180) * position / 100);
     }
     await image.evaluate(img => img.decode());
+    await dragPetToComposer();
     const x = bounds.x + bounds.width - 90, y = bounds.y - 24;
     assert.ok(await pet.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, [x, y]));
     await page.locator('#slash').evaluate(el => { el.hidden = false; });
@@ -1432,6 +1487,13 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     await first.waitForElementState('hidden', { timeout: 2500 });
     assert.equal(await image.count(), 1);
     assert.match(await image.getAttribute('src'), /blue/);
+    await dragPetToComposer();
+    await box.evaluate(el => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['sample'], 'sample.txt', { type: 'text/plain' }));
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await page.evaluate(() => window.petDrags.drops), 1, 'normal file drops still reach the composer');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await apply(page, data);
     await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').shadowRoot.querySelector('img')?.src.includes('green'), null, { timeout: 2500 });

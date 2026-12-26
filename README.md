@@ -145,9 +145,11 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 
 实验性功能，仅桌面 App；IDE 版不支持。默认关闭，在侧栏「设置 → 桌宠」开启。
 
-☑ **输入框桌宠**：一只侧身的像素小猫（Gemini 娘变成的蓝紫色猫，红金异色瞳）站在主输入框右上角的边上，跟着当前对话变化：空闲时眨眼，AI 回复时冒星星，完成时开心跳一下，出错时皱眉冒汗，闲置 10 分钟后睡着。鼠标停留显示状态，点它会跳一下并冒出爱心，不会触发任何操作。可调大小；也可以换成自己的图片，每个状态一张，GIF、APNG、WebP 动图会直接播放。
+☑ **输入框桌宠**：一只侧身的像素小猫（Gemini 娘变成的蓝紫色猫，红金异色瞳）站在主输入框右上角的边上，跟着当前对话变化：空闲时眨眼，AI 回复时冒星星，完成时开心跳一下，出错时皱眉冒汗，闲置 10 分钟后睡着。鼠标停留显示状态，点它会跳一下并冒出爱心，不会触发任何操作。大小可调至 40–180 像素。拖动「上方位置」可沿输入框顶边从左到右调整位置。勾选「空间足够时优先放在右侧」后，右侧能放下完整桌宠时会自动移过去，空间不足时回到滑条选定的位置。可以为每个状态设置自己的图片，切换时会淡入淡出。GIF、APNG、WebP 动图会直接播放。
 
-☑ **Windows 桌面**：独立于输入框的小桌宠，可以拖动位置，查看当前会话活动或发起新对话，仅 Windows 支持。
+桌宠显示在聊天区底部的渐变和 `/` 命令菜单上方。点击重叠处会触发桌宠互动。若挡住命令，可用滑条移开。
+
+☑ **Windows 桌面**：独立于输入框的小桌宠，可以拖动位置，查看当前会话活动或发起新对话，仅 Windows 支持。将[自定义图集或逐帧图片](docs/windows-desktop-pet.md#自定义素材更新不覆盖)放在用户配置目录，更新插件时会保留。
 
 <p align="center">
   <img src="assets/readme/gemini-pet.gif" width="210" alt="Windows 桌面上的 Gemini 桌宠动作演示" />
@@ -173,7 +175,7 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 
 ☑ **显示语言**：English、简体中文、繁體中文。决定面板显示使用的语言。（两项语言设置只影响 agy-capsule 自己的界面，不会翻译 Antigravity 本身。）
 
-☑ **字体**：思源黑体 / Noto、Google Sans、系统默认或自定义，可分别指定英文 / 数字和中文字体。
+☑ **字体**：思源黑体 / Noto、Google Sans、系统默认或自定义，可分别指定英文 / 数字和中文字体。增强模型按钮和菜单跟随自定义字体。展开字体设置可调整底栏字号和字重，模型列表、强度子菜单和标签提示也会同步调整。
 
 ☑ **主题色**：可在多个预设颜色间切换。
 
@@ -350,6 +352,10 @@ node --test "test/*.test.mjs"
 15. **感谢 @FurudeKanri** 在 [Issue #56](https://github.com/Lumidarin/agy-capsule/issues/56) 中定位了上级 dotfiles 仓库触发一键更新误报的原因并提出区分建议。
 16. **感谢 @Omewater** 在 [Issue #57](https://github.com/Lumidarin/agy-capsule/issues/57) 中完整排查了 Gemini 元素模型去 `4` 改名后的统计与额度历史拆分问题，并给出了自包含归一化思路。
 17. **感谢 @Tookiiiii ([PR #58](https://github.com/Lumidarin/agy-capsule/pull/58))**：将增强模型菜单左对齐到输入框左缘，解决切换模型、思考强度与 Orchestrator 时弹窗横向漂移的问题。
+18. **感谢 @Tookiiiii** 在 [PR #59](https://github.com/Lumidarin/agy-capsule/pull/59) 中为 Windows 桌宠添加独立的自定义素材目录。
+19. **感谢 @gkseek** 在 [Issue #60](https://github.com/Lumidarin/agy-capsule/issues/60) 中提供输入框桌宠的位置、大小和切图建议、参考补丁及五种状态的示例动图。
+20. **感谢 @1130752682** 在 [Issue #62](https://github.com/Lumidarin/agy-capsule/issues/62) 中定位增强模型菜单的字体问题，并建议开放底栏字号和字重设置。
+21. **感谢 @monlex13** 在 [PR #63](https://github.com/Lumidarin/agy-capsule/pull/63) 中修复限流等待时间的单位换算。
 
 ### 第三方项目
 

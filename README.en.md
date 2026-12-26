@@ -145,9 +145,11 @@ The greeting is yours to write: separate several with `|` to rotate daily, and u
 
 Experimental, desktop App only; the IDE edition does not support them. Off by default; enable them under Settings → Pets in the sidebar.
 
-☑ **Input pet**: A slim pixel cat in profile (the Gemini character as a blue-violet cat with red and gold eyes) stands on the top-right corner of the main input box and follows the conversation: it blinks when idle, sparkles while the agent works, hops when a turn finishes, frowns and sweats on an error, and falls asleep after 10 idle minutes. Hover for its state; clicking makes it hop with a heart and does nothing else. The size is adjustable, and you can use your own pictures instead, one per state; GIF, APNG and animated WebP play as they are.
+☑ **Input pet**: A slim pixel cat in profile (the Gemini character as a blue-violet cat with red and gold eyes) stands on the top-right corner of the main input box and follows the conversation: it blinks when idle, sparkles while the agent works, hops when a turn finishes, frowns and sweats on an error, and falls asleep after 10 idle minutes. Hover for its state; clicking makes it hop with a heart and does nothing else. Choose a size from 40 to 180 px. Drag the top position slider to place the pet anywhere along the top edge. Enable “Prefer the right side when it fits” to move the pet beside the input box when there is room for its full size. When space runs out, the pet returns to the slider position. Custom pictures fade between states. GIF, APNG and animated WebP play as they are.
 
-☑ **Windows desktop**: An independent, draggable desktop pet for viewing chat activity or starting a new conversation. Windows only.
+The pet sits above the chat fade and the `/` command menu. Clicks in the overlap go to the pet. Use the slider to move it clear of the commands.
+
+☑ **Windows desktop**: An independent, draggable desktop pet for viewing chat activity or starting a new conversation. Windows only. Store a [custom atlas or individual frames](docs/windows-desktop-pet.md) in the user configuration directory to keep them across plugin updates.
 
 <p align="center">
   <img src="assets/readme/gemini-pet.gif" width="210" alt="Gemini desktop pet animations on Windows" />
@@ -173,7 +175,7 @@ Experimental, desktop App only; the IDE edition does not support them. Off by de
 
 ☑ **Display language**: English, Simplified Chinese, Traditional Chinese. The language of the panels. (Both language settings only affect agy-capsule's own interface and don't translate Antigravity itself.)
 
-☑ **Font**: Noto Sans SC / Source Han, Google Sans, system or custom. Set separate Latin / number and CJK fonts.
+☑ **Font**: Noto Sans SC / Source Han, Google Sans, system or custom. Set separate Latin / number and CJK fonts. The enhanced model button and menus use your custom fonts. Expand the font settings to adjust the footer text size and weight. These settings also apply to the model list, effort submenus and model tag tooltips.
 
 ☑ **Theme color**: Choose from preset colors.
 
@@ -340,6 +342,10 @@ Issues and pull requests are welcome. See the [contribution guide](./CONTRIBUTIN
 14. **Thanks to @FurudeKanri** for pinpointing why ancestor dotfiles Git repositories triggered false-positive one-click update blocks and suggesting how to distinguish them in [Issue #56](https://github.com/Lumidarin/agy-capsule/issues/56).
 15. **Thanks to @Omewater** for tracing the split across usage statistics and quota history after Gemini dropped the `4` prefix and outlining a self-contained normalization approach in [Issue #57](https://github.com/Lumidarin/agy-capsule/issues/57).
 16. **Thanks to @Tookiiiii ([PR #58](https://github.com/Lumidarin/agy-capsule/pull/58))**: Anchoring the enhanced model menu flush to the composer's left edge so it stays stable while switching models, effort tiers, or Orchestrator.
+17. **Thanks to @Tookiiiii** for adding a separate directory for custom Windows desktop pet assets in [PR #59](https://github.com/Lumidarin/agy-capsule/pull/59).
+18. **Thanks to @gkseek** for suggesting input pet positioning, size and transition improvements, sharing a patch and providing animated examples for all five states in [Issue #60](https://github.com/Lumidarin/agy-capsule/issues/60).
+19. **Thanks to @1130752682** for tracing the enhanced model menu font issue and suggesting footer size and weight controls in [Issue #62](https://github.com/Lumidarin/agy-capsule/issues/62).
+20. **Thanks to @monlex13** for fixing the retry delay unit conversion in [PR #63](https://github.com/Lumidarin/agy-capsule/pull/63).
 
 ### Third-party projects
 

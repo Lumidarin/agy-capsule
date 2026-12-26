@@ -151,9 +151,30 @@ function Update-AtlasPet([bool]$motion = [System.Windows.SystemParameters]::Clie
     }
     $sprite.Source = $petFrames[($sourceRow * 8 + $script:petCol)]
 }
+function Sync-AtlasPixelSize {
+    if (-not $petAtlas) { return }
+    $dpi = [System.Windows.Media.VisualTreeHelper]::GetDpi($win)
+    $sx = if ($dpi.DpiScaleX -gt 0) { $dpi.DpiScaleX } else { 1.0 }
+    $sy = if ($dpi.DpiScaleY -gt 0) { $dpi.DpiScaleY } else { 1.0 }
+    # At 125%-145% DPI, 144x156 DIPs maps to fractional physical sizes (e.g. 180x195 px),
+    # blurring 192x208 atlas linework. Snap to 192/sx x 208/sy for a bit-exact 1:1 blit.
+    if ($sx -ge 1.15 -and $sx -le 1.45 -and [Math]::Abs($sx - $sy) -lt 0.01) {
+        $face.Width = 192.0 / $sx
+        $face.Height = 208.0 / $sy
+        $sprite.Stretch = 'Uniform'
+        [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($sprite, 'NearestNeighbor')
+    } else {
+        $face.Width = 144
+        $face.Height = 156
+        $sprite.Stretch = 'Uniform'
+        [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($sprite, 'HighQuality')
+    }
+}
 if ($petAtlas) {
     $face.Width = 144; $face.Height = 156
     [System.Windows.Media.RenderOptions]::SetBitmapScalingMode($sprite, 'HighQuality')
+    $win.Add_Loaded({ Sync-AtlasPixelSize })
+    try { $win.Add_DpiChanged({ Sync-AtlasPixelSize }) } catch { }
     $placeholder.Visibility = 'Collapsed'
     $atlasTimer.Add_Tick({ Update-AtlasPet })
     $atlasTimer.Start()

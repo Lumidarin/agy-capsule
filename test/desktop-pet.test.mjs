@@ -257,3 +257,54 @@ test('Windows desktop pet resolves user overrides safely and falls back on missi
   assert.equal(rPartialCustomFrames.failedCount, 1);
   assert.equal(rPartialCustomFrames.failedW, 16);
 });
+
+test('Windows desktop pet enables Per-Monitor DPI awareness before WPF and decouples shadows from text', { skip: process.platform !== 'win32' }, () => {
+  const scriptPath = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/desktop_pet.ps1', import.meta.url));
+  const atlasScriptPath = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/pet-atlas.ps1', import.meta.url));
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const ps = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const probeScript = `
+    $ErrorActionPreference = 'Stop'
+    $path = '${scriptPath.replaceAll("'", "''")}'
+    $atlasPath = '${atlasScriptPath.replaceAll("'", "''")}'
+    $errs = $null; $toks = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$toks, [ref]$errs)
+    $errsAtlas = $null; $toksAtlas = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($atlasPath, [ref]$toksAtlas, [ref]$errsAtlas)
+    $src = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    $atlasSrc = Get-Content -LiteralPath $atlasPath -Raw -Encoding UTF8
+    $dpiIdx = $src.IndexOf('[AgyPetDpi]::Enable()')
+    $wpfIdx = $src.IndexOf('PresentationFramework')
+    # Extract XAML template and verify it loads in WPF and no DropShadowEffect wraps text or buttons.
+    $m = [regex]::Match($src, "(?s)\\$xamlTemplate = @'\\r?\\n(.*?)\\r?\\n'@")
+    $xamlText = $m.Groups[1].Value
+    foreach ($k in @('SURFACE','TEXT','SUB','PLACEHOLDER','LINE','HOVER','FIELD','SEND_BG','SEND_DISABLED','SEND_FG','MENU_BG')) {
+      $xamlText = $xamlText.Replace('@@' + $k + '@@', '#FFFFFF')
+    }
+    $xamlText = $xamlText.Replace('@@SHADOW@@', '0.2')
+    [xml]$doc = $xamlText
+    $ns = [System.Xml.XmlNamespaceManager]::new($doc.NameTable)
+    $ns.AddNamespace('x', 'http://schemas.microsoft.com/winfx/2006/xaml/presentation')
+    $shadowedText = $doc.SelectNodes('//*[@Effect]//*[self::x:TextBlock or self::x:TextBox or self::x:Path]', $ns).Count
+    Add-Type -AssemblyName PresentationFramework
+    $win = [System.Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($doc))
+    $namesOk = ($null -ne $win.FindName('Bubble')) -and ($null -ne $win.FindName('Toolbar')) -and ($null -ne $win.FindName('Composer')) -and ($null -ne $win.FindName('NoticeBar'))
+    [pscustomobject]@{
+      parseErrors = $errs.Count
+      atlasParseErrors = $errsAtlas.Count
+      dpiBeforeWpf = ($dpiIdx -ge 0 -and $wpfIdx -gt $dpiIdx)
+      hasPixelSnap = $atlasSrc.Contains('Sync-AtlasPixelSize')
+      shadowedText = $shadowedText
+      namesOk = $namesOk
+    } | ConvertTo-Json -Compress
+  `;
+  const res = spawnSync(ps, ['-NoProfile', '-NonInteractive', '-Sta', '-Command', probeScript], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const out = JSON.parse(res.stdout.trim().split(/\r?\n/).at(-1));
+  assert.equal(out.parseErrors, 0);
+  assert.equal(out.atlasParseErrors, 0);
+  assert.equal(out.dpiBeforeWpf, true);
+  assert.equal(out.hasPixelSnap, true);
+  assert.equal(out.shadowedText, 0, 'DropShadowEffect must sit on sibling background borders rather than wrapping text/icons');
+  assert.equal(out.namesOk, true);
+});

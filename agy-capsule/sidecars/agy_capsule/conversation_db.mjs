@@ -223,7 +223,11 @@ export function isLookupToolCall(name, argsText = '') {
       cmd = String(parsed?.CommandLine ?? parsed?.command ?? parsed?.cmd ?? '');
     } catch { return false; }
     if (!cmd || /[;&|><`\r\n]|\$?\(/.test(cmd)) return false;
-    return /^\s*(rg|fd|grep|findstr|dir|ls|cat|type|head|tail|Get-Content|Get-ChildItem|Select-String|where\.exe|git\s+(status|log|diff|show|branch))\b/i.test(cmd);
+    if (/^\s*git\s+branch(?:\s|$)/i.test(cmd)) {
+      return /^\s*git\s+branch(?:\s+(?:--show-current|--list|--all|--remotes|-a|-r))?\s*$/i.test(cmd);
+    }
+    if (/^\s*git\s+/i.test(cmd) && /\s--output(?:=|\s|$)/i.test(cmd)) return false;
+    return /^\s*(rg|fd|grep|findstr|dir|ls|cat|type|head|tail|Get-Content|Get-ChildItem|Select-String|where\.exe|git\s+(status|log|diff|show))(?:\s|$)/i.test(cmd);
   }
   return false;
 }

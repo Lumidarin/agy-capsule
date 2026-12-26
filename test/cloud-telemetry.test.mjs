@@ -487,7 +487,27 @@ test('cloud snapshots classify pet phases inside the renderer only when opt-in, 
   assert.equal(partialAskAnswered.petPhase, 'queued');
   assert.equal(desktopPetTurnState(cloudId, partialAskAnswered), 'queued');
 
+  const queuedOnly = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -1 },
+    stepsInSlice: [{ type: 14, status: 11, metadata: { createdAt: { seconds: 51 } } }],
+  }, true));
+  assert.equal(desktopPetTurnState(cloudId, queuedOnly), 'queued');
+
   // 7. In-renderer classifiers match conversation_db classifiers across lookup and prompt boundary cases.
+  for (const [command, lookup] of [
+    ['git branch', true], ['git branch --show-current', true], ['git branch --list', true],
+    ['git branch -D topic', false], ['git branch -d topic', false], ['git branch new-topic', false],
+    ['git diff --stat', true], ['git diff --output=report', false], ['git log --output report', false],
+  ]) {
+    const args = JSON.stringify({ CommandLine: command });
+    assert.equal(isLookupToolCall('run_command', args), lookup, command);
+    const raw = readFixture({
+      totalStepsLength: 10, stepsSlice: { startIndex: -1 },
+      stepsInSlice: [{ type: 21, status: 8, metadata: { toolCall: { name: 'run_command', argumentsJson: args } } }],
+    }, true);
+    assert.equal(desktopPetTurnState(cloudId, readCloudConversationSnapshot(raw)), lookup ? 'thinking' : 'running', command);
+  }
   const lookupMatrix = [
     ['read_file', '{}'],
     ['write_file', '{}'],
@@ -495,7 +515,6 @@ test('cloud snapshots classify pet phases inside the renderer only when opt-in, 
     ['invoke_subagent', JSON.stringify({ TypeName: 'self' })],
     ['call_mcp_tool', JSON.stringify({ ToolName: 'snapshot' })],
     ['call_mcp_tool', JSON.stringify({ ToolName: 'click' })],
-    ['run_command', JSON.stringify({ CommandLine: 'git diff --stat' })],
     ['run_command', JSON.stringify({ CommandLine: 'rg foo && rm -rf /' })],
     ['run_command', JSON.stringify({ CommandLine: 'npm test' })],
   ];

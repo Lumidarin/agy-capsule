@@ -85,7 +85,7 @@ function Read-FrameList([string[]]$paths) {
     }
 }
 
-function Read-StateFrames([string]$dir, [string]$state) {
+function Read-ExactStateFrames([string]$dir, [string]$state) {
     if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir -PathType Container)) {
         return
     }
@@ -101,7 +101,12 @@ function Read-StateFrames([string]$dir, [string]$state) {
         $loaded = @(Read-FrameList @($single))
         if ($loaded.Count -gt 0) { return $loaded }
     }
-    if ($state -ne 'idle') {
+}
+
+function Read-StateFrames([string]$dir, [string]$state) {
+    $exact = @(Read-ExactStateFrames $dir $state)
+    if ($exact.Count -gt 0) { return $exact }
+    if ($state -ne 'idle' -and -not [string]::IsNullOrWhiteSpace($dir) -and (Test-Path -LiteralPath $dir -PathType Container)) {
         $idleFile = Join-Path $dir 'idle.png'
         if (Test-Path -LiteralPath $idleFile -PathType Leaf) {
             $loaded = @(Read-FrameList @($idleFile))
@@ -136,9 +141,13 @@ function Test-HasCustomFrameSprites([string]$dir) {
 
 function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') {
     $hasCustomDir = (-not [string]::IsNullOrWhiteSpace($CustomDir)) -and (Test-Path -LiteralPath $CustomDir -PathType Container)
+    $approvalFrames = if ($hasCustomDir) { @(Read-ExactStateFrames $CustomDir 'approval') } else { @() }
     if ($hasCustomDir) {
         $motion = Read-PetMotion $CustomDir
-        if ($motion) { return $motion }
+        if ($motion) {
+            $motion.ApprovalFrames = $approvalFrames
+            return $motion
+        }
         foreach ($name in @('atlas.png', 'gemini-argon-v2.png')) {
             $hit = Read-PetsV2Atlas (Join-Path $CustomDir $name)
             if ($hit) {
@@ -147,6 +156,7 @@ function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') 
                     Atlas = $hit.Image
                     AtlasPath = $hit.Path
                     FrameDirs = @($CustomDir, $BuiltinDir)
+                    ApprovalFrames = $approvalFrames
                 }
             }
         }
@@ -157,11 +167,15 @@ function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') 
                 Atlas = $null
                 AtlasPath = $null
                 FrameDirs = @($CustomDir, $BuiltinDir)
+                ApprovalFrames = $approvalFrames
             }
         }
     }
     $motion = Read-PetMotion $BuiltinDir
-    if ($motion) { return $motion }
+    if ($motion) {
+        $motion.ApprovalFrames = $approvalFrames
+        return $motion
+    }
     $builtinAtlas = Read-PetsV2Atlas (Join-Path $BuiltinDir 'gemini-argon-v2.png')
     if ($builtinAtlas) {
         return @{
@@ -169,6 +183,7 @@ function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') 
             Atlas = $builtinAtlas.Image
             AtlasPath = $builtinAtlas.Path
             FrameDirs = @($BuiltinDir)
+            ApprovalFrames = $approvalFrames
         }
     }
     return @{
@@ -176,5 +191,6 @@ function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') 
         Atlas = $null
         AtlasPath = $null
         FrameDirs = @($BuiltinDir)
+        ApprovalFrames = $approvalFrames
     }
 }

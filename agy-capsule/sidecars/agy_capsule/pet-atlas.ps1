@@ -8,6 +8,7 @@ $petRows = @(
 $petFrames = @{}
 $petAtlas = $null
 $petClips = $petAssets.Clips
+$petApprovalFrames = if ($petAssets.ApprovalFrames) { @($petAssets.ApprovalFrames) } else { @() }
 $sheet = $petAssets.Atlas
 if ($sheet) {
     try {
@@ -109,6 +110,7 @@ function Update-AtlasPet([bool]$motion = [System.Windows.SystemParameters]::Clie
         'running' { 7 }
         'streaming' { 7 }
         'thinking' { 8 }
+        'approval' { if ($petApprovalFrames.Count -gt 0) { 12 } else { 6 } }
         'waiting' { 6 }
         'queued' { 6 }
         'interrupted' { 6 }
@@ -130,7 +132,24 @@ function Update-AtlasPet([bool]$motion = [System.Windows.SystemParameters]::Clie
     }
     $sourceRow = if ($row -eq 11) { 6 } else { $row }
     $now = $petClock.ElapsedMilliseconds
-    if ($petClips) { Update-PetMotion $row $now $motion; return }
+    if ($row -eq 12) {
+        if ($row -ne $script:petRow -or -not $motion) {
+            $script:petRow = 12; $script:petCol = 0
+            $script:petNext = $now + 150
+        } elseif ($motion -and $now -ge $script:petNext) {
+            $script:petCol = ($script:petCol + 1) % $petApprovalFrames.Count
+            $script:petNext += 150
+            if ($script:petNext -le $now) { $script:petNext = $now + 150 }
+        }
+        $sprite.Source = $petApprovalFrames[$script:petCol]
+        if ($petClips) { $atlasTimer.Interval = [TimeSpan]::FromMilliseconds($(if ($motion) { 50 } else { 250 })) }
+        return
+    }
+    if ($petClips) {
+        if ($script:petRow -eq 12) { $script:petRow = -1; $script:petNext = $now }
+        Update-PetMotion $row $now $motion
+        return
+    }
     # Several conversation states share an action. Only a change of row restarts it.
     if ($row -ne $script:petRow -or -not $motion) {
         $script:petRow = $row; $script:petCol = 0

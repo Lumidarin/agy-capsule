@@ -144,14 +144,20 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
     }
   }
 
-  const hasActiveTool = scope.some(step => step.step_type !== 14 && step.step_type !== 15 && ACTIVE_STEP_STATUSES.has(step.status));
-  const hasStreamingPlanner = scope.some(step => step.step_type === 15 && step.status === 8);
+  const activeTools = scope.filter(step => step.step_type !== 14 && step.step_type !== 15 && ACTIVE_STEP_STATUSES.has(step.status));
+  const hasApprovalWait = scope.some(step => step.step_type !== 14 && step.status === 9);
+  const hasActiveTool = activeTools.length > 0;
+  const hasActiveLookupTool = hasActiveTool && activeTools.every(step => step.isLookupTool);
+  const streamingPlanners = scope.filter(step => step.step_type === 15 && step.status === 8);
+  const hasStreamingPlanner = streamingPlanners.length > 0;
+  const hasThinkingPlanner = hasStreamingPlanner && streamingPlanners.every(step => step.isThinkingOnly);
   // An older planner is not counted here, but may still be keeping the composer in Working.
   const hasPriorActivePlanner = steps.some(step => isPriorPlanner(step) && ACTIVE_STEP_STATUSES.has(step.status));
   const pendingPlanner = scope.findLast(step => step.step_type === 15 && [1, 2].includes(step.status));
   // Status and timing records can arrive in different snapshots.
   const waitingPendingPlanner = Boolean(pendingPlanner && !coveredSteps.has(pendingPlanner.idx) && !validEpoch(pendingPlanner.generatingAtMs));
   let waitingSinceMs = null;
+  let hasPromptToolWait = false;
   if (!turnTerminal && !hasActiveTool && !hasStreamingPlanner) {
     if (pendingPlanner) {
       if (waitingPendingPlanner) {
@@ -165,6 +171,9 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
           waitingSinceMs = validEpoch(last.inputStartedAtMs);
         } else if (last.step_type !== 15 || last.status === 3) {
           waitingSinceMs = validEpoch(last.recordedCompletedAtMs) || validEpoch(last.terminalAtMs);
+          if (last.step_type === 15 && last.status === 3 && last.hasUserPromptTool) {
+            hasPromptToolWait = true;
+          }
         }
       }
     }
@@ -174,9 +183,12 @@ export function summarizeTurnQueue(requests, steps, userStepIndex, executors = [
     userStepIndex,
     waits,
     waitingSinceMs,
+    hasApprovalWait: hasApprovalWait || hasPromptToolWait,
     hasPendingPlanner: waitingPendingPlanner,
     hasStreamingPlanner,
+    hasThinkingPlanner,
     hasActiveTool,
+    hasActiveLookupTool,
     turnTerminal,
   };
 }

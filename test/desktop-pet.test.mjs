@@ -9,7 +9,10 @@ import { PassThrough, Writable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 import { createDesktopPet, desktopPetTurnState } from '../agy-capsule/sidecars/agy_capsule/desktop_pet.mjs';
+import { isLookupToolCall, isUserPromptToolCall, readConversationSnapshot } from '../agy-capsule/sidecars/agy_capsule/conversation_db.mjs';
+import { createSqliteSnapshotCache } from '../agy-capsule/sidecars/agy_capsule/sqlite_cache.mjs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../agy-capsule/sidecars/agy_capsule/settings.mjs';
 
 test('desktop pet is opt-in and uses recorded state before the active-step fallback', () => {
@@ -27,9 +30,15 @@ test('pet distinguishes live generation, model preparation and inter-step waits'
   const phase = (queue, state = 'running') => desktopPetTurnState('selected', { turnQueue: queue, turnMetrics: { state } });
   assert.equal(phase({ hasPendingPlanner: true }), 'thinking');
   assert.equal(phase({ hasStreamingPlanner: true }), 'streaming');
+  assert.equal(phase({ hasStreamingPlanner: true, hasThinkingPlanner: true }), 'thinking');
+  assert.equal(phase({ hasActiveTool: true, hasActiveLookupTool: true }), 'thinking');
+  assert.equal(phase({ hasActiveTool: true, hasActiveLookupTool: false }), 'running');
+  assert.equal(phase({ hasApprovalWait: true }), 'approval');
   assert.equal(phase({ waitingSinceMs: 100, turnTerminal: false }, 'unknown'), 'waiting');
   assert.equal(phase({ waitingSinceMs: 100 }, 'completed'), 'completed');
   assert.equal(desktopPetTurnState('selected', { petPhase: 'streaming' }), 'streaming');
+  assert.equal(desktopPetTurnState('selected', { petPhase: 'approval' }), 'approval');
+  assert.equal(desktopPetTurnState('selected', { petPhase: 'running' }), 'running');
 });
 
 test('pet targets the displayed project, tracks its new chat, and closes with the sidecar', async t => {
@@ -401,4 +410,225 @@ test('Windows desktop pet enables Per-Monitor DPI awareness before WPF and decou
   assert.equal(out.hasPixelSnap, true);
   assert.equal(out.shadowedText, 0, 'DropShadowEffect must sit on sibling background borders rather than wrapping text/icons');
   assert.equal(out.namesOk, true);
+});
+
+test('Windows pet resolves approval overrides on built-in/custom v2.0 motion atlases and frames fallback', { skip: process.platform !== 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy approval motion '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const builtin = join(root, 'builtin');
+  const custom = join(root, 'custom');
+  mkdirSync(builtin, { recursive: true });
+  mkdirSync(custom, { recursive: true });
+
+  const clips = {
+    idle: { frames: [0, 1] },
+    typing: { frames: [0, 2, 3] },
+    waiting: { frames: [0, 4, 5, 6], loop: [2, 2] },
+    reading: { frames: [0, 7] },
+  };
+  writeFileSync(join(builtin, 'motion.png'), makeSolidPng(1536, 416));
+  writeFileSync(join(builtin, 'motion.json'), JSON.stringify(clips));
+  writeFileSync(join(builtin, 'idle.png'), makeSolidPng(16, 16));
+  writeFileSync(join(builtin, 'queued.png'), makeSolidPng(16, 16));
+
+  // 1. Built-in motion atlas without custom approval.png -> approval reuses waiting (row 6).
+  const noOverride = runPetAssetsProbe(`
+    Add-Type -AssemblyName PresentationFramework
+    $petAssets = Resolve-DesktopPetAssets $env:PET_BUILTIN $env:PET_CUSTOM
+    $win = [Windows.Window]::new()
+    $face = [Windows.Controls.Grid]::new()
+    $sprite = [Windows.Controls.Image]::new()
+    $placeholder = [Windows.Controls.Border]::new()
+    . '${petAtlasScript.replaceAll("'", "''")}'
+    $atlasTimer.Stop()
+    $petClock = @{ElapsedMilliseconds=0}
+    $view = @{state='approval'}
+    Update-AtlasPet $true
+    $petClock.ElapsedMilliseconds += 42
+    Update-AtlasPet $true
+    [pscustomobject]@{
+      mode = $petAssets.Mode
+      approvalCount = $petAssets.ApprovalFrames.Count
+      row = $script:petRow
+      frame = $petClips[$script:petRow].frames[$script:petCol]
+    } | ConvertTo-Json -Compress
+  `, { PET_BUILTIN: builtin, PET_CUSTOM: custom });
+  assert.deepEqual(noOverride, { mode: 'motion', approvalCount: 0, row: 6, frame: 4 });
+
+  // 2. Built-in motion atlas + approval.png only in custom dir -> stays in motion mode, plays custom approval, then returns cleanly to motion typing.
+  writeFileSync(join(custom, 'approval-01.png'), makeSolidPng(48, 48, [244, 114, 182, 255]));
+  writeFileSync(join(custom, 'approval-02.png'), makeSolidPng(64, 64, [244, 114, 182, 255]));
+  const builtinMotionWithApproval = runPetAssetsProbe(`
+    Add-Type -AssemblyName PresentationFramework
+    $petAssets = Resolve-DesktopPetAssets $env:PET_BUILTIN $env:PET_CUSTOM
+    $win = [Windows.Window]::new()
+    $face = [Windows.Controls.Grid]::new()
+    $sprite = [Windows.Controls.Image]::new()
+    $placeholder = [Windows.Controls.Border]::new()
+    . '${petAtlasScript.replaceAll("'", "''")}'
+    $atlasTimer.Stop()
+    $petClock = @{ElapsedMilliseconds=0}
+    $view = @{state='approval'}
+    Update-AtlasPet $true
+    $w1 = $sprite.Source.PixelWidth
+    $petClock.ElapsedMilliseconds += 150
+    Update-AtlasPet $true
+    $w2 = $sprite.Source.PixelWidth
+    $view.state = 'running'
+    Update-AtlasPet $true
+    $afterRow = $script:petRow
+    $afterRect = $sprite.Source.SourceRect
+    [pscustomobject]@{
+      mode = $petAssets.Mode
+      atlasPath = $petAssets.AtlasPath
+      approvalCount = $petAssets.ApprovalFrames.Count
+      w1 = $w1
+      w2 = $w2
+      afterRow = $afterRow
+      afterCell = $afterRect.X / 192 + 8 * $afterRect.Y / 208
+    } | ConvertTo-Json -Compress
+  `, { PET_BUILTIN: builtin, PET_CUSTOM: custom });
+  assert.equal(builtinMotionWithApproval.mode, 'motion');
+  assert.equal(builtinMotionWithApproval.atlasPath, join(builtin, 'motion.png'));
+  assert.equal(builtinMotionWithApproval.approvalCount, 2);
+  assert.equal(builtinMotionWithApproval.w1, 48);
+  assert.equal(builtinMotionWithApproval.w2, 64);
+  assert.equal(builtinMotionWithApproval.afterRow, 7);
+  assert.equal(builtinMotionWithApproval.afterCell, 0);
+
+  // 3. Custom motion atlas + custom approval overrides -> both motion and ApprovalFrames are returned.
+  writeFileSync(join(custom, 'motion.png'), makeSolidPng(1536, 416));
+  writeFileSync(join(custom, 'motion.json'), JSON.stringify(clips));
+  const customMotionWithApproval = runPetAssetsProbe(`
+    $res = Resolve-DesktopPetAssets $env:PET_BUILTIN $env:PET_CUSTOM
+    [pscustomobject]@{ mode = $res.Mode; atlasPath = $res.AtlasPath; approvalCount = $res.ApprovalFrames.Count } | ConvertTo-Json -Compress
+  `, { PET_BUILTIN: builtin, PET_CUSTOM: custom });
+  assert.equal(customMotionWithApproval.mode, 'motion');
+  assert.equal(customMotionWithApproval.atlasPath, join(custom, 'motion.png'));
+  assert.equal(customMotionWithApproval.approvalCount, 2);
+
+  // 4. Legacy frames-only fallback (no motion or Pets v2 atlas) with only custom approval frames still resolves ApprovalFrames.
+  unlinkSync(join(custom, 'motion.png'));
+  unlinkSync(join(custom, 'motion.json'));
+  unlinkSync(join(builtin, 'motion.png'));
+  unlinkSync(join(builtin, 'motion.json'));
+  const framesFallback = runPetAssetsProbe(`
+    $res = Resolve-DesktopPetAssets $env:PET_BUILTIN $env:PET_CUSTOM
+    $idle = @()
+    foreach ($d in $res.FrameDirs) { $idle = @(Read-StateFrames $d 'idle'); if ($idle.Count -gt 0) { break } }
+    [pscustomobject]@{
+      mode = $res.Mode
+      approvalCount = $res.ApprovalFrames.Count
+      approvalW = $res.ApprovalFrames[0].PixelWidth
+      idleW = $idle[0].PixelWidth
+    } | ConvertTo-Json -Compress
+  `, { PET_BUILTIN: builtin, PET_CUSTOM: custom });
+  assert.deepEqual(framesFallback, { mode: 'frames', approvalCount: 2, approvalW: 48, idleW: 16 });
+});
+
+test('lookup and user-prompt tool classifiers handle read-only, compound, and JSON boundaries safely', () => {
+  assert.equal(isLookupToolCall('read_file'), true);
+  assert.equal(isLookupToolCall('grep_search'), true);
+  assert.equal(isLookupToolCall('search_web'), true);
+  assert.equal(isLookupToolCall('write_file'), false);
+  assert.equal(isLookupToolCall('invoke_subagent', JSON.stringify({ TypeName: 'research' })), true);
+  assert.equal(isLookupToolCall('invoke_subagent', JSON.stringify({ TypeName: 'browser' })), true);
+  assert.equal(isLookupToolCall('invoke_subagent', JSON.stringify({ TypeName: 'self' })), false);
+  assert.equal(isLookupToolCall('call_mcp_tool', JSON.stringify({ ToolName: 'read_text' })), true);
+  assert.equal(isLookupToolCall('call_mcp_tool', JSON.stringify({ ToolName: 'click' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'rg needle src/' })), true);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'git status' })), true);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'rg needle && rm -rf /' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'ls > out.txt' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'ls $(id)' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'npm test' })), false);
+
+  assert.equal(isUserPromptToolCall('ask_question', '{}'), true);
+  assert.equal(isUserPromptToolCall('notify_user', JSON.stringify({ BlockedOnUser: true })), true);
+  assert.equal(isUserPromptToolCall('notify_user', JSON.stringify({ BlockedOnUser: false })), false);
+  assert.equal(isUserPromptToolCall('write_file', JSON.stringify({ ArtifactMetadata: { RequestFeedback: true } })), true);
+  assert.equal(isUserPromptToolCall('write_file', JSON.stringify({ Content: '"RequestFeedback": true' })), false);
+  assert.equal(isUserPromptToolCall('edit_file', JSON.stringify({ RequestFeedback: true })), true);
+  assert.equal(isUserPromptToolCall('run_command', JSON.stringify({ CommandLine: 'echo hi' })), false);
+});
+
+test('SQLite pet-phase reads are opt-in and trigger approval only on explicit user-wait signals', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pet-db-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'conv.db');
+
+  const varint = n => {
+    const out = [];
+    let v = BigInt(n);
+    while (v >= 0x80n) { out.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; }
+    out.push(Number(v));
+    return Buffer.from(out);
+  };
+  const pbBytes = (fno, buf) => Buffer.concat([varint((fno << 3) | 2), varint(buf.length), buf]);
+  const pbStr = (fno, str) => pbBytes(fno, Buffer.from(str, 'utf8'));
+  const pbVar = (fno, val) => Buffer.concat([varint(fno << 3), varint(val)]);
+  const pbTs = sec => pbVar(1, sec);
+  const pbToolCall = (name, args = '{}') => Buffer.concat([pbStr(2, name), pbStr(3, args)]);
+  const pbPlannerPayload = ({ response = '', thinking = '', toolCalls = [] }) => {
+    const parts = [];
+    if (response) parts.push(pbStr(1, response));
+    if (thinking) parts.push(pbStr(3, thinking));
+    for (const tc of toolCalls) parts.push(pbBytes(7, pbToolCall(tc.name, tc.args)));
+    return pbBytes(20, Buffer.concat(parts));
+  };
+
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+    CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
+  `);
+  const insertStep = db.prepare('INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)');
+  const clearSteps = db.prepare('DELETE FROM steps');
+
+  const userMeta = pbBytes(1, pbTs(1000));
+  const cache = createSqliteSnapshotCache(readConversationSnapshot);
+
+  // 1. Active lookup tool is skipped when includePetPhase=false (default) and detected when includePetPhase=true.
+  insertStep.run(0, 14, 3, userMeta, null);
+  insertStep.run(1, 21, 8, Buffer.concat([pbBytes(1, pbTs(1001)), pbBytes(4, pbToolCall('read_file'))]), null);
+  const snapOff = cache.read(dbPath, true, false);
+  assert.equal(snapOff.turnQueue.hasActiveLookupTool, false, 'pet-only tool classification must be skipped when disabled');
+  const snapOn = cache.read(dbPath, true, true);
+  assert.equal(snapOn.turnQueue.hasActiveLookupTool, true);
+  assert.equal(desktopPetTurnState('conv', snapOn), 'thinking');
+
+  // 2. Streaming planner with thinking-only vs visible reply (only read when includePetPhase=true).
+  clearSteps.run();
+  insertStep.run(0, 14, 3, userMeta, null);
+  insertStep.run(1, 15, 8, pbBytes(1, pbTs(1001)), pbPlannerPayload({ thinking: 'reasoning...' }));
+  assert.equal(readConversationSnapshot(dbPath, true, false).turnQueue.hasThinkingPlanner, false);
+  assert.equal(desktopPetTurnState('conv', readConversationSnapshot(dbPath, true, true)), 'thinking');
+
+  clearSteps.run();
+  insertStep.run(0, 14, 3, userMeta, null);
+  insertStep.run(1, 15, 8, pbBytes(1, pbTs(1001)), pbPlannerPayload({ thinking: 'reasoning...', response: 'Answer:' }));
+  assert.equal(desktopPetTurnState('conv', readConversationSnapshot(dbPath, true, true)), 'streaming');
+
+  // 3. Buffered ask_question triggers approval immediately; plain read_file/run_command tool calls stay waiting (no timeout false positive).
+  clearSteps.run();
+  insertStep.run(0, 14, 3, userMeta, null);
+  insertStep.run(1, 15, 3, Buffer.concat([pbBytes(1, pbTs(1001)), pbBytes(8, pbTs(1002))]),
+    pbPlannerPayload({ toolCalls: [{ name: 'ask_question', args: '{"questions":[]}' }] }));
+  assert.equal(readConversationSnapshot(dbPath, true, false).turnQueue.hasApprovalWait, false);
+  assert.equal(desktopPetTurnState('conv', readConversationSnapshot(dbPath, true, true)), 'approval');
+
+  clearSteps.run();
+  insertStep.run(0, 14, 3, userMeta, null);
+  insertStep.run(1, 15, 3, Buffer.concat([pbBytes(1, pbTs(1001)), pbBytes(8, pbTs(1002))]),
+    pbPlannerPayload({ toolCalls: [{ name: 'read_file', args: '{"Path":"/a"}' }] }));
+  const pendingRead = readConversationSnapshot(dbPath, true, true);
+  assert.equal(pendingRead.turnQueue.hasApprovalWait, false);
+  assert.equal(desktopPetTurnState('conv', pendingRead), 'waiting');
+
+  // 4. Explicit status=9 step triggers approval even when includePetPhase=false (no extra SQLite reads needed).
+  clearSteps.run();
+  insertStep.run(0, 14, 3, userMeta, null);
+  insertStep.run(1, 21, 9, Buffer.concat([pbBytes(1, pbTs(1001)), pbBytes(4, pbToolCall('run_command'))]), null);
+  assert.equal(desktopPetTurnState('conv', readConversationSnapshot(dbPath, true, false)), 'approval');
+  db.close();
 });

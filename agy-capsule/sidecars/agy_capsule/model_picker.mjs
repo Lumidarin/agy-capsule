@@ -629,7 +629,7 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
     }
     node.style.color = color;
     node.style.opacity = color ? '1' : '';
-    node.style.fontWeight = color ? '600' : '';
+    node.style.fontWeight = color ? 'var(--dk-footer-weight, 600)' : '';
   };
 
   applyNativeMode(true);

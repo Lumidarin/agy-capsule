@@ -1479,6 +1479,27 @@ await test('Enhanced footer survives chat changes and new composers before the n
   await apply(page, data);
   const picker = page.locator('[data-el="modelPicker"]');
   const original = await picker.elementHandle();
+  const fonts = await page.locator('[data-el="modelPicker"], .dk-model-options, .dk-model-sub, .dk-model-tiers, .dk-model-tip')
+    .evaluateAll(els => els.map(el => {
+      const css = getComputedStyle(el);
+      return [css.fontFamily, css.fontVariationSettings, css.fontWeight];
+    }));
+  assert.equal(fonts.length, 5);
+  for (const [family, axes, weight] of fonts) {
+    assert.match(family, /Times New Roman/);
+    assert.equal(axes, 'normal');
+    assert.equal(weight, '400');
+  }
+  await apply(page, { ...data, prefs: { ...data.prefs, footerFontSize: '14', footerFontWeight: '600' } });
+  const footerText = () => page.locator('[data-el="modelPicker"], [data-el="grpCtx"] > .dk-pill')
+    .evaluateAll(els => els.map(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight]));
+  const menuText = () => page.locator('.dk-model-options, .dk-model-sub, .dk-model-tiers, .dk-model-tip')
+    .evaluateAll(els => els.map(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight]));
+  assert.deepEqual(await footerText(), [['14px', '600'], ['14px', '600']]);
+  assert.deepEqual(await menuText(), Array(4).fill(['14px', '600']));
+  await apply(page, data);
+  assert.deepEqual(await footerText(), [['12px', '400'], ['12.5px', '400']]);
+  assert.deepEqual(await menuText(), Array(4).fill(['12px', '400']));
   const heights = await page.locator('[data-el="modelPicker"], [data-el="grpCtx"] > .dk-pill, [data-el="grpQuota"] > .dk-pill')
     .evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
   assert.equal(heights.length, 3);
@@ -1545,14 +1566,19 @@ await test('Model picker submits one host option and releases the native trigger
   await apply(page, data);
   const picker = page.locator('[data-el="modelPicker"]');
   assert.equal(await picker.count(), 0);
-  data.prefs.modelEffortPicker = true;
+  Object.assign(data.prefs, { modelEffortPicker: true, footerFontSize: '14', footerFontWeight: '500' });
   await apply(page, data);
   assert.equal(await trigger.getAttribute('data-deck-model-bubble'), 'hidden');
   assert.equal(await trigger.evaluate(el => el.getBoundingClientRect().width), 0);
   await picker.click();
   assert.equal(await page.getByRole('menuitem', { name: 'Disabled', exact: true }).count(), 0);
   await page.getByRole('menuitem', { name: 'Argon (Low)', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'Argon (High)', exact: true }).click();
+  const high = page.getByRole('menuitem', { name: 'Argon (High)', exact: true });
+  await high.waitFor();
+  for (const item of [picker, page.locator('.dk-model-row .dk-mp-name').first(), high]) {
+    assert.deepEqual(await item.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight]), ['14px', '500']);
+  }
+  await high.click();
   assert.deepEqual(await page.evaluate(() => window.calls), [['Argon (High)', 'fixture', false]]);
   assert.equal(await picker.textContent(), 'Argon High');
   assert.equal(await page.locator('main > textarea').inputValue(), 'draft');

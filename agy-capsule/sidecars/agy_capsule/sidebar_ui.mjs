@@ -7,7 +7,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 190;
+export const PANEL_VERSION = 191;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -1465,6 +1465,14 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
             <button type="button" class="pv-swatch pv-font-preset" data-font-family-preset="system" data-i18n="fontSystem"></button>
           </div>
         </div>
+        ${[['footerFontSize', ['12', '13', '14']], ['footerFontWeight', ['400', '500', '600']]].map(([key, values]) => `
+        <div class="pv-font-group">
+          <span class="pv-font-sub-label" data-i18n="${key}"></span>
+          <div class="pv-font-presets">
+            <button type="button" class="pv-swatch pv-font-preset" data-pick-setting="${key}" data-pick-value="auto" data-pick-label="footerFontAuto" data-i18n="footerFontAuto"></button>
+            ${values.map(value => `<button type="button" class="pv-swatch pv-font-preset" data-pick-setting="${key}" data-pick-value="${value}">${value}</button>`).join('')}
+          </div>
+        </div>`).join('')}
       </div>
     </div>
     ${renderPickCard('panelLayout', [

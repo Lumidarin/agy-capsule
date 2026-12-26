@@ -266,6 +266,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       'font-weight: 400',
       'font-variation-settings: normal',
       'font-variant-ligatures: normal',
+      'font-variant-numeric: tabular-nums',
       'line-height: normal',
       'color: var(--secondary-foreground, var(--foreground, #3f3f46))',
       'user-select: none',
@@ -275,14 +276,21 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
 
     root.innerHTML = `
       <style>
+        #deck-metrics-strip[data-font-family="custom"] {
+          --dk-model-font: var(--agy-font-family);
+          --dk-model-weight: 400;
+          --dk-model-axes: normal;
+        }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"],
         .dk-model-options,
         .dk-model-sub,
         .dk-model-tiers,
         .dk-model-tip {
-          font-family: "Google Sans Flex", "Google Sans", "Noto Sans SC", "Source Han Sans CN", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-          font-size: 12px; font-weight: 350; line-height: 16px;
-          font-variation-settings: "ROND" 0, "slnt" 0, "wdth" 92;
+          font-family: var(--dk-model-font, "Google Sans Flex", "Google Sans", "Noto Sans SC", "Source Han Sans CN", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+          font-size: var(--dk-footer-size, 12px);
+          font-weight: var(--dk-footer-weight, var(--dk-model-weight, 350));
+          line-height: 16px;
+          font-variation-settings: var(--dk-model-axes, "ROND" 0, "slnt" 0, "wdth" 92);
           -webkit-font-smoothing: auto;
         }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] {
@@ -295,7 +303,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
           min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-name { color: inherit; }
-        #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-effort { color: inherit; opacity: 0.7; font-weight: 350; }
+        #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-effort { color: inherit; opacity: 0.7; }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-orch-ico { width: 13px; height: 13px; flex-shrink: 0; display: block; opacity: 0.68; }
         #deck-metrics-strip button.dk-pill[data-el="modelPicker"] .dk-mp-down { width: 14px; height: 14px; flex-shrink: 0; display: block; }
         #deck-metrics-strip .dk-vscode-row > [data-el="grpCtx"] { margin-right: auto; }
@@ -392,7 +400,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         .dk-model-row.dk-model-disabled {
           opacity: 0.5; cursor: not-allowed;
         }
-        .dk-model-sub-item { font-size: 13px; line-height: 18.57px; }
+        .dk-model-sub-item { font-size: var(--dk-footer-size, 13px); line-height: 18.57px; }
         .dk-model-row:not(.dk-model-disabled):hover:not(:disabled),
         .dk-model-row:not(.dk-model-disabled):focus-visible:not(:disabled),
         .dk-model-row[data-sub-open="true"],
@@ -416,19 +424,19 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         .dk-model-row:hover .dk-mp-dot,
         .dk-model-row[aria-pressed="true"] .dk-mp-dot { opacity: 1; transform: scale(1.18); }
         .dk-model-main .dk-mp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .dk-model-main .dk-mp-effort { flex-shrink: 0; color: inherit; opacity: 0.7; font-weight: 350; }
+        .dk-model-main .dk-mp-effort { flex-shrink: 0; color: inherit; opacity: 0.7; }
         .dk-mp-tier { display: inline-grid; white-space: nowrap; }
         .dk-mp-tier > span { grid-area: 1 / 1; }
         .dk-mp-tier > [data-size-tier] { visibility: hidden; }
         .dk-mp-tier > [data-size-tier]::before { content: attr(data-size-tier); }
-        .dk-model-options[data-effort-mode="true"] [data-size-tier] { font-weight: 600; }
+        .dk-model-options[data-effort-mode="true"] [data-size-tier] { font-weight: var(--dk-footer-weight, 600); }
         .dk-model-main .dk-mp-orchestrator { flex-shrink: 0; }
         .dk-model-main .dk-mp-planner { flex-shrink: 1; min-width: 0; }
         .dk-mp-badge {
           display: inline-flex; align-items: center; gap: 4px;
           flex-shrink: 0; padding: 0 6px; border-radius: 999px;
           background: var(--secondary, rgba(128, 128, 128, 0.16));
-          color: inherit; opacity: 0.7; font-size: 12px; font-weight: 350; line-height: 16px;
+          color: inherit; opacity: 0.7; line-height: 16px;
         }
         .dk-mp-info { display: inline-flex; align-items: center; flex-shrink: 0; color: inherit; opacity: 0.75; }
         .dk-mp-badge .dk-mp-info { opacity: 1; }
@@ -451,7 +459,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
           color: var(--secondary-foreground, var(--foreground, CanvasText));
           pointer-events: none; white-space: normal; overflow-wrap: break-word;
         }
-        .dk-model-options [role="status"] { padding: 6px 8px 2px; color: #e06c75; font-size: 12px; }
+        .dk-model-options [role="status"] { padding: 6px 8px 2px; color: #e06c75; }
         .dk-model-options [role="status"]:empty { display: none; }
         #deck-metrics-strip, #deck-metrics-strip * { box-sizing: border-box; }
         #deck-metrics-strip .dk-grp {
@@ -463,6 +471,8 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         }
         #deck-metrics-strip .dk-pill {
           font: inherit;
+          font-size: var(--dk-footer-size, inherit);
+          font-weight: var(--dk-footer-weight, inherit);
           line-height: 16px;
           color: inherit;
           display: inline-flex;
@@ -1871,6 +1881,9 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     footerLeft.appendChild(host);
   }
   const labels = presentation.apply(root, d.prefs);
+  const { footerFontSize, footerFontWeight } = d.prefs || {};
+  root.style.setProperty('--dk-footer-size', Number(footerFontSize) ? footerFontSize + 'px' : '');
+  root.style.setProperty('--dk-footer-weight', Number(footerFontWeight) ? footerFontWeight : '');
   if (!childAnchor && typeof presentation.panelSurface === 'function') {
     const surface = presentation.panelSurface(d.prefs, undefined, root);
     const docStyle = document.documentElement?.style;

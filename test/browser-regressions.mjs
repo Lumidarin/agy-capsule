@@ -1400,11 +1400,26 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     const image = pet.locator('img');
     await image.waitFor({ timeout: 2500 });
     const bounds = await box.boundingBox();
+    await box.evaluate(el => {
+      window.petDrags = { starts: 0, drops: 0 };
+      document.addEventListener('dragstart', () => window.petDrags.starts++, true);
+      el.addEventListener('dragover', event => event.preventDefault());
+      el.addEventListener('drop', event => { event.preventDefault(); window.petDrags.drops++; });
+    });
+    const dragPetToComposer = async () => {
+      const rect = await image.boundingBox();
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + 80, bounds.y + 50, { steps: 10 });
+      await page.mouse.up();
+      assert.deepEqual(await page.evaluate(() => window.petDrags), { starts: 0, drops: 0 });
+    };
     for (const position of [0, 25, 50, 100]) {
       await page.evaluate(value => placePet(value, false), position);
       assert.equal((await pet.boundingBox()).x, bounds.x + (bounds.width - 180) * position / 100);
     }
     await image.evaluate(img => img.decode());
+    await dragPetToComposer();
     const x = bounds.x + bounds.width - 90, y = bounds.y - 24;
     assert.ok(await pet.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, [x, y]));
     await page.locator('#slash').evaluate(el => { el.hidden = false; });
@@ -1432,6 +1447,13 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     await first.waitForElementState('hidden', { timeout: 2500 });
     assert.equal(await image.count(), 1);
     assert.match(await image.getAttribute('src'), /blue/);
+    await dragPetToComposer();
+    await box.evaluate(el => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['sample'], 'sample.txt', { type: 'text/plain' }));
+      el.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await page.evaluate(() => window.petDrags.drops), 1, 'normal file drops still reach the composer');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await apply(page, data);
     await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').shadowRoot.querySelector('img')?.src.includes('green'), null, { timeout: 2500 });

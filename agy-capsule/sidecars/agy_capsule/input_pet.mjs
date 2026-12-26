@@ -38,7 +38,7 @@ export const petSignature = view => createHash('sha256').update(JSON.stringify(v
 
 export const INPUT_PET_CSS = `
 :host{all:initial;position:absolute;z-index:30;display:block;pointer-events:none}
-.pet{position:relative;width:100%;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pet{position:relative;width:100%;pointer-events:auto;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
 .pet svg{display:block;width:100%;height:auto;overflow:visible;image-rendering:pixelated}
 .pet.dark svg{filter:drop-shadow(0 0 1px rgba(255,255,255,.55))}
 .pet img{display:block;width:100%;height:auto;object-fit:contain}
@@ -216,7 +216,7 @@ export function createInputPetRuntime(cssText, spriteSvg) {
   const pictureFor = state => view.kind === 'custom' ? (images[state] || images.idle || '') : '';
   const markup = (state, dark) => {
     const picture = pictureFor(state);
-    const body = picture ? `<div class="img"><img alt="" src="${esc(picture)}"></div>` : spriteSvg;
+    const body = picture ? `<div class="img"><img alt="" draggable="false" src="${esc(picture)}"></div>` : spriteSvg;
     const tipColors = dark ? '--tip-bg:#2b2a30;--tip-fg:#eee' : '--tip-bg:#fff;--tip-fg:#333';
     return `<style>${cssText}</style><div class="pet st-${state}${dark ? ' dark' : ''}" style="${tipColors}" tabindex="0" role="img" aria-label="${esc(view.labels[state])}"><span class="tip">${esc(view.labels[state])}</span>${body}</div>`;
   };
@@ -226,6 +226,7 @@ export function createInputPetRuntime(cssText, spriteSvg) {
     if (current.getAttribute('src') === picture) return;
     const next = new Image();
     next.alt = '';
+    next.draggable = false;
     stage.pending = next;
     next.onload = () => {
       if (!stage.isConnected || stage.pending !== next) return;

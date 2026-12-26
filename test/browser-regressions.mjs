@@ -1366,6 +1366,81 @@ await test('Git footer uses the exact chat folder, copies full values and gives 
   assert.equal(await pill.isVisible(), false);
 });
 
+await test('Input pet stays above the chat fade and slash menu and adapts to narrow composers', async t => {
+  const browser = await chromium.launch(launch);
+  try {
+    const page = await browser.newPage();
+    // Give the fade pointer events so a hit test can also detect it painting over the pet.
+    await page.setContent(`<main data-testid="conversation-view" data-media-drop-scope style="width:820px">
+      <div style="position:relative;height:200px">
+        <div id="fade" style="position:absolute;inset:auto 0 0;height:48px;z-index:10;background:linear-gradient(transparent,white)"></div>
+      </div>
+      <div id="composer" style="position:relative">
+        <div style="position:relative;z-index:10;margin:auto;width:420px">
+          <section data-testid="agent-input-box" style="height:90px">
+            <div class="agy-composer-footer" style="display:flex"><div style="display:flex;flex:1">+</div><div>Send</div></div>
+          </section>
+          <button hidden id="slash" style="position:absolute;bottom:100%;left:0;width:100%;height:48px;text-align:left">/</button>
+        </div>
+      </div></main>`);
+    await page.evaluate(buildRuntimeBundle(owner).code);
+    const data = snapshot();
+    await apply(page, data);
+    await page.evaluate(owner => {
+      const svg = color => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="' + color + '"/></svg>');
+      const pet = { kind: 'custom', size: 180, sprite: { height: 24, edge: 21.6 },
+        labels: { idle: 'Idle', running: 'Working', done: 'Done', failed: 'Error' } };
+      const images = { idle: svg('green'), running: svg('blue') };
+      window.placePet = (position, preferSide) => __agyCapsuleDeck.applyInputPet(
+        { ...pet, position, preferSide }, images, 'pet-' + position + '-' + preferSide, owner);
+      placePet(0, false);
+    }, owner);
+    const pet = page.locator('[data-agy-input-pet]');
+    const box = page.getByTestId('agent-input-box');
+    const image = pet.locator('img');
+    await image.waitFor({ timeout: 2500 });
+    const bounds = await box.boundingBox();
+    for (const position of [0, 25, 50, 100]) {
+      await page.evaluate(value => placePet(value, false), position);
+      assert.equal((await pet.boundingBox()).x, bounds.x + (bounds.width - 180) * position / 100);
+    }
+    await image.evaluate(img => img.decode());
+    const x = bounds.x + bounds.width - 90, y = bounds.y - 24;
+    assert.ok(await pet.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, [x, y]));
+    await page.locator('#slash').evaluate(el => { el.hidden = false; });
+    await page.mouse.click(x, y);
+    assert.ok(await pet.locator('.pet').evaluate(el => el.classList.contains('poke')));
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'slash');
+    await page.mouse.click(bounds.x + 24, y);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'slash');
+    await page.locator('#slash').evaluate(el => { el.hidden = true; });
+    await page.evaluate(() => placePet(25, true));
+    const first = await image.elementHandle();
+    assert.equal((await pet.boundingBox()).x, bounds.x + bounds.width + 8);
+    assert.equal((await pet.boundingBox()).width, 180);
+    await page.locator('main').evaluate(el => { el.style.width = '800px'; });
+    await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').style.left === '250px', null, { timeout: 2500 });
+    assert.equal((await pet.boundingBox()).width, 180);
+    await page.locator('main').evaluate(el => { el.style.width = '480px'; });
+    await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').style.left === '90px', null, { timeout: 2500 });
+    await page.locator('main').evaluate(el => { el.style.width = '820px'; });
+    await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').style.left === '628px', null, { timeout: 2500 });
+    await apply(page, { ...data, requestError: { kind: 'network_error' } });
+    assert.equal(await first.evaluate(el => el.isConnected), true);
+    assert.equal(await pet.locator('.pet').getAttribute('aria-label'), 'Error');
+    await apply(page, { ...data, turnSpeed: { hasActiveStep: true } });
+    await first.waitForElementState('hidden', { timeout: 2500 });
+    assert.equal(await image.count(), 1);
+    assert.match(await image.getAttribute('src'), /blue/);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await apply(page, data);
+    await page.waitForFunction(() => document.querySelector('[data-agy-input-pet]').shadowRoot.querySelector('img')?.src.includes('green'), null, { timeout: 2500 });
+    assert.equal(await image.count(), 1);
+  } finally {
+    await browser.close();
+  }
+});
+
 await test('Enhanced footer survives chat changes and new composers before the next sample', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());

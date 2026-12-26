@@ -7,7 +7,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 189;
+export const PANEL_VERSION = 190;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -1885,10 +1885,14 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         <select name="inputPetKind"><option value="sprite" data-i18n="inputPetKindSprite"></option><option value="custom" data-i18n="inputPetKindCustom"></option></select>
       </label>
       <div class="pv-launch-sliders">
+        <label class="pv-launch-srow" data-setting-card="inputPetPosition"><span class="setting-label" data-i18n="inputPetPosition"></span>
+          <span class="pv-launch-end pv-launch-lo" data-i18n="inputPetLeft"></span><input name="inputPetPosition" type="range" min="0" max="100" step="1" /><span class="pv-launch-end" data-i18n="inputPetRight"></span>
+        </label>
         <label class="pv-launch-srow" data-setting-card="inputPetSize"><span class="setting-label" data-i18n="inputPetSize"></span>
-          <span class="pv-launch-end pv-launch-lo" data-i18n="launchImageSmall"></span><input name="inputPetSize" type="range" min="40" max="112" step="4" /><span class="pv-launch-end" data-i18n="launchImageLarge"></span>
+          <span class="pv-launch-end pv-launch-lo" data-i18n="launchImageSmall"></span><input name="inputPetSize" type="range" min="40" max="180" step="4" /><span class="pv-launch-end" data-i18n="launchImageLarge"></span>
         </label>
       </div>
+      <label class="setting-check" data-setting-card="inputPetPreferSide"><input name="inputPetPreferSide" type="checkbox" /><span data-i18n="inputPetPreferSide"></span></label>
       <div class="pv-launch-card" id="setting-pet-custom" data-setting-card="inputPetImages" hidden>
         <div class="pv-launch-row" data-pet-state="idle"><span class="setting-label" data-i18n="petState_idle"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="idle" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="idle" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>
         <div class="pv-launch-row" data-pet-state="running"><span class="setting-label" data-i18n="petState_running"></span><span class="pv-launch-note" role="status" hidden></span><span class="pv-launch-actions"><label class="pv-launch-btn"><input type="file" accept="image/*" data-pet-file="running" /><span data-i18n="launchWallpaperPick"></span></label><button type="button" class="pv-launch-btn" data-pet-remove="running" hidden><span data-i18n="launchWallpaperRemove"></span></button></span></div>

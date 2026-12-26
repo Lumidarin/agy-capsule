@@ -12,6 +12,19 @@ const presentation = createPresentation();
 
 test('input pet is off by default and its settings are validated', () => {
   assert.equal(DEFAULT_SETTINGS.inputPet, false);
+  assert.equal(DEFAULT_SETTINGS.inputPetPosition, 100);
+  assert.equal(DEFAULT_SETTINGS.inputPetPreferSide, false);
+  assert.equal(normalizeSettings({ inputPetPosition: -1 }).inputPetPosition, 100);
+  assert.equal(normalizeSettings({ inputPetPosition: 'center' }).inputPetPosition, 50);
+  const legacy = normalizeSettings({ inputPetPosition: 'side' });
+  assert.deepEqual([legacy.inputPetPosition, legacy.inputPetPreferSide], [50, true]);
+  const prefs = normalizeSettings({ inputPetPosition: 0, inputPetPreferSide: true, inputPetSize: 180 });
+  const view = buildPetView({ prefs, presentation });
+  assert.equal(view.position, 0);
+  assert.equal(view.preferSide, true);
+  assert.equal(view.size, 180);
+  assert.notEqual(petSignature(view), petSignature({ ...view, position: 25 }));
+  assert.notEqual(petSignature(view), petSignature({ ...view, preferSide: false }));
   const next = normalizeSettings({ inputPet: true, inputPetKind: 'dragon', inputPetSize: 300, inputPetImages: ['done', 'nope', 'idle'] });
   assert.deepEqual([next.inputPet, next.inputPetKind, next.inputPetSize, next.inputPetImages], [true, 'sprite', 64, ['idle', 'done']]);
 });
@@ -51,6 +64,6 @@ test('pet pictures are stored per state and listed back', t => {
 test('runtime bundle carries the input pet', () => {
   const { code } = buildRuntimeBundle(1);
   assert.ok(code.includes('createInputPetRuntime') && code.includes('applyInputPet'));
-  assert.match(INPUT_PET_CSS, /:host\{[^}]*z-index:0\b/, 'input pet stays at z-index 0 so higher-z native popups paint above it');
+  assert.match(INPUT_PET_CSS, /:host\{[^}]*z-index:30\b/, 'input pet paints above the chat fade and composer menu');
   assert.doesNotThrow(() => new Function(code));
 });

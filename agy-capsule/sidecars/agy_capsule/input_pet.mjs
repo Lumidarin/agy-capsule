@@ -1,5 +1,4 @@
-// Input pet: a small pixel-art character (or the user's own pictures) peeking over the top-right edge of the
-// main input box. It follows the conversation: idle, working, done, error and asleep.
+// The input pet follows the conversation: idle, working, done, error and asleep.
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +25,8 @@ export function buildPetView({ prefs = {}, presentation, images = {} }) {
   const custom = prefs.inputPetKind === 'custom';
   return {
     size: Number(prefs.inputPetSize) || 56,
+    position: prefs.inputPetPosition ?? 100,
+    preferSide: prefs.inputPetPreferSide === true,
     kind: custom ? 'custom' : 'sprite',
     sprite: SPRITE,
     images: custom ? Object.fromEntries(Object.entries(images).map(([state, image]) => [state, image.key])) : {},
@@ -36,11 +37,13 @@ export function buildPetView({ prefs = {}, presentation, images = {} }) {
 export const petSignature = view => createHash('sha256').update(JSON.stringify(view)).digest('hex').slice(0, 16);
 
 export const INPUT_PET_CSS = `
-:host{all:initial;position:absolute;z-index:0;display:block;pointer-events:none}
+:host{all:initial;position:absolute;z-index:30;display:block;pointer-events:none}
 .pet{position:relative;width:100%;pointer-events:auto;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .pet svg{display:block;width:100%;height:auto;overflow:visible;image-rendering:pixelated}
 .pet.dark svg{filter:drop-shadow(0 0 1px rgba(255,255,255,.55))}
-.pet img{display:block;width:100%;height:auto;object-fit:contain;transform-origin:50% 100%}
+.pet img{display:block;width:100%;height:auto;object-fit:contain}
+.img{position:relative;transform-origin:50% 100%}
+.img .leaving{position:absolute;bottom:0;pointer-events:none}
 .head,.eyes,.zz,.drop,.heart,.spark,.img{transform-box:fill-box}
 .head{transform-origin:50% 100%}
 .eyes{transform-origin:50% 50%}
@@ -200,16 +203,44 @@ export function createInputPetRuntime(cssText, spriteSvg) {
   const place = () => {
     if (!host || !currentBox?.isConnected) return;
     const area = container.getBoundingClientRect(), box = currentBox.getBoundingClientRect();
-    const size = view.size, height = size * view.sprite.height / view.sprite.width;
+    const gap = 8;
+    const side = view.preferSide && area.right - box.right >= view.size + 2 * gap;
+    const size = side ? view.size : Math.min(view.size, box.width);
+    const left = side ? box.right + gap : box.left + (box.width - size) * view.position / 100;
     host.style.width = size + 'px';
-    host.style.left = Math.round(box.right - area.left - size - 22 + container.scrollLeft) + 'px';
-    host.style.top = Math.round(box.top - area.top - height * view.sprite.edge / view.sprite.height + container.scrollTop) + 'px';
+    host.style.left = Math.round(left - area.left + container.scrollLeft) + 'px';
+    host.style.top = Math.round((side ? box.bottom : box.top) - area.top + container.scrollTop) + 'px';
+    // Use the actual picture height, including portrait and square custom images.
+    host.style.transform = 'translateY(-' + (side ? 100 : 100 * view.sprite.edge / view.sprite.height) + '%)';
   };
+  const pictureFor = state => view.kind === 'custom' ? (images[state] || images.idle || '') : '';
   const markup = (state, dark) => {
-    const picture = view.kind === 'custom' ? (images[state] || images.idle || '') : '';
-    const body = picture ? `<img class="img" alt="" src="${picture}">` : spriteSvg;
+    const picture = pictureFor(state);
+    const body = picture ? `<div class="img"><img alt="" src="${esc(picture)}"></div>` : spriteSvg;
     const tipColors = dark ? '--tip-bg:#2b2a30;--tip-fg:#eee' : '--tip-bg:#fff;--tip-fg:#333';
     return `<style>${cssText}</style><div class="pet st-${state}${dark ? ' dark' : ''}" style="${tipColors}" tabindex="0" role="img" aria-label="${esc(view.labels[state])}"><span class="tip">${esc(view.labels[state])}</span>${body}</div>`;
+  };
+  const switchPicture = (stage, picture) => {
+    const current = stage.lastElementChild;
+    stage.pending = null;
+    if (current.getAttribute('src') === picture) return;
+    const next = new Image();
+    next.alt = '';
+    stage.pending = next;
+    next.onload = () => {
+      if (!stage.isConnected || stage.pending !== next) return;
+      stage.pending = null;
+      stage.querySelector('.leaving')?.remove();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        current.replaceWith(next);
+        return;
+      }
+      current.className = 'leaving';
+      stage.append(next);
+      current.animate({ opacity: [1, 0] }, 260).onfinish = () => current.remove();
+      next.animate({ opacity: [0, 1], scale: [.96, 1] }, { duration: 260, easing: 'ease-out' });
+    };
+    next.src = picture;
   };
   function sync(entry) {
     const box = entry?.footer?.closest?.('[data-testid="agent-input-box"]');
@@ -240,14 +271,21 @@ export function createInputPetRuntime(cssText, spriteSvg) {
       resize = new ResizeObserver(place);
       resize.observe(container);
     }
-    if (currentBox !== box) { currentBox = box; resize?.observe(box); }
+    if (currentBox !== box) {
+      if (currentBox) resize?.unobserve(currentBox);
+      currentBox = box;
+      resize?.observe(box);
+    }
     currentState = stateOf(entry.data, entry.conversationId || '');
     const dark = darkAt(box);
     const key = [sig, currentState, dark].join('|');
     if (key !== rendered) {
       const pet = host.shadowRoot.querySelector('.pet');
-      if (pet && rendered.split('|')[0] === sig && rendered.split('|')[2] === String(dark) && view.kind !== 'custom') {
+      const stage = pet?.querySelector('.img');
+      const picture = pictureFor(currentState);
+      if (pet && rendered.split('|')[0] === sig && rendered.split('|')[2] === String(dark) && !!stage === !!picture) {
         // Same picture set: switch the mood in place so running animations stay smooth.
+        if (stage) switchPicture(stage, picture);
         pet.className = pet.className.replace(/\bst-\w+/, 'st-' + currentState);
         pet.setAttribute('aria-label', view.labels[currentState]);
         pet.querySelector('.tip').textContent = view.labels[currentState];

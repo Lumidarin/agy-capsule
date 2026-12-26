@@ -149,7 +149,7 @@ Experimental, desktop App only; the IDE edition does not support them. Off by de
 
 The pet sits above the chat fade and the `/` command menu. Clicks in the overlap go to the pet. Use the slider to move it clear of the commands.
 
-☑ **Windows desktop**: An independent, draggable desktop pet for viewing chat activity or starting a new conversation. Windows only. Store a [custom atlas or individual frames](docs/windows-desktop-pet.md) in the user configuration directory to keep them across plugin updates.
+☑ **Windows desktop**: Gemini follows the active chat with seven animations at 24 fps. She rests her chin while waiting, types while working, then stretches and checks the result. Drag her to move her or click to start a conversation. Store a [custom atlas or individual frames](docs/windows-desktop-pet.md) in the user configuration directory to keep them across plugin updates.
 
 <p align="center">
   <img src="assets/readme/gemini-pet.gif" width="210" alt="Gemini desktop pet animations on Windows" />

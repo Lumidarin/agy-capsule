@@ -290,6 +290,7 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     const streamingPlanners = activeSteps.filter(step => step.stepType === 15 && step.status === 8);
     const pendingPlanner = activeSteps.findLast(step => step.stepType === 15 && (step.status === 1 || step.status === 2));
     const lastRelevant = tailScope.findLast(step => !(step.stepType === 14 && step.status === 11) && ![101, 17].includes(step.stepType));
+    const hasQueuedUserAfter = Boolean(lastRelevant && tailScope.some(step => step.stepType === 14 && step.status === 11 && step.idx > lastRelevant.idx));
     const tailEnded = Boolean(lastRelevant && (Array.isArray(raw.executors) ? raw.executors : []).some(ex =>
       ex.lastStepIndex === lastRelevant.idx && ![0, 7, 12].includes(ex.reason) &&
       (!ex.executionId || !lastRelevant.executionId || ex.executionId === lastRelevant.executionId)
@@ -308,7 +309,7 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     } else if (pendingPlanner) {
       petPhase = 'thinking';
     } else if (!tailEnded && lastRelevant?.stepType === 15 && lastRelevant.status === 3 && Boolean(lastRelevant.hasUserPromptTool)) {
-      petPhase = 'approval';
+      petPhase = hasQueuedUserAfter ? 'queued' : 'approval';
     }
     return {
       // A verified tail can still show a live phase before usage records arrive.

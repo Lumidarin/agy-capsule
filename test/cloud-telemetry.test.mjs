@@ -473,6 +473,20 @@ test('cloud snapshots classify pet phases inside the renderer only when opt-in, 
   }, true));
   assert.equal(desktopPetTurnState(cloudId, partialAsk), 'approval');
 
+  const partialAskAnswered = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -2 },
+    stepsInSlice: [
+      {
+        type: 15, status: 3, metadata: { completedAt: { seconds: 50 } },
+        step: { case: 'plannerResponse', value: { toolCalls: [{ name: 'ask_question', argumentsJson: '{}' }] } },
+      },
+      { type: 14, status: 11, metadata: { createdAt: { seconds: 51 } } },
+    ],
+  }, true));
+  assert.equal(partialAskAnswered.petPhase, 'queued');
+  assert.equal(desktopPetTurnState(cloudId, partialAskAnswered), 'queued');
+
   // 7. In-renderer classifiers match conversation_db classifiers across lookup and prompt boundary cases.
   const lookupMatrix = [
     ['read_file', '{}'],

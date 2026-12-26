@@ -19,6 +19,7 @@ export function desktopPetTurnState(id, snapshot) {
   if (q?.hasStreamingPlanner || snapshot?.petPhase === 'streaming') return 'streaming';
   if (q?.hasActiveTool || snapshot?.petPhase === 'running') return 'running';
   if (q?.hasPendingPlanner || snapshot?.petPhase === 'thinking') return 'thinking';
+  if (snapshot?.petPhase === 'queued') return 'queued';
   if (!q?.turnTerminal && q?.waitingSinceMs > 0) return 'waiting';
   if (state === 'running') return state;
   if (snapshot?.turnSpeed?.hasActiveStep) return 'running';

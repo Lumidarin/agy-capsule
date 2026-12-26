@@ -183,6 +183,7 @@ test('Windows pet joins clips at rest, releases held poses and preserves the pha
   const result = runPetAssetsProbe(`
     Add-Type -AssemblyName PresentationFramework
     $petAssets = Resolve-DesktopPetAssets $env:PET_TEST_DIR $env:PET_TEST_DIR
+    $win = [Windows.Window]::new()
     $face = [Windows.Controls.Grid]::new()
     $sprite = [Windows.Controls.Image]::new()
     $placeholder = [Windows.Controls.Border]::new()

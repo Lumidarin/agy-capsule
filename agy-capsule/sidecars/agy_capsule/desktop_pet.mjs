@@ -8,11 +8,17 @@ export const isConversationId = value => typeof value === 'string' &&
   /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
 export const isProjectId = value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 
-export function desktopPetTurnState(id, snapshot) {
+const PENDING_TOOL_APPROVAL_MS = 2500;
+
+export function desktopPetTurnState(id, snapshot, nowMs = Date.now()) {
   if (!id) return 'idle';
   const state = snapshot?.turnMetrics?.state;
   if (['queued', 'completed', 'failed', 'interrupted'].includes(state)) return state;
   const q = snapshot?.turnQueue;
+  if (q?.hasApprovalWait) return 'approval';
+  if (!q?.turnTerminal && q?.pendingToolSinceMs > 0 && nowMs - q.pendingToolSinceMs >= PENDING_TOOL_APPROVAL_MS) return 'approval';
+  if (q?.hasActiveLookupTool) return 'thinking';
+  if (q?.hasThinkingPlanner) return 'thinking';
   if (q?.hasStreamingPlanner || snapshot?.petPhase === 'streaming') return 'streaming';
   if (q?.hasActiveTool) return 'running';
   if (q?.hasPendingPlanner || snapshot?.petPhase === 'thinking') return 'thinking';
@@ -30,7 +36,7 @@ function conversationIdOf(result) {
 
 export function createDesktopPet({
   getPrefs, getContext, getTurn, newConversation, openConversation, disable,
-  spawnChild = spawn, systemRoot = process.env.SystemRoot, log = console.error,
+  now = Date.now, spawnChild = spawn, systemRoot = process.env.SystemRoot, log = console.error,
 }) {
   let child = null;
   let attempted = false;
@@ -135,7 +141,7 @@ export function createDesktopPet({
     let turn;
     try { if (id) turn = getTurn(id); } catch { /* A temporarily unavailable snapshot is unknown. */ }
     const state = {
-      state: desktopPetTurnState(id, turn),
+      state: desktopPetTurnState(id, turn, now()),
       projectId: isProjectId(projectId) ? projectId : '',
       canOpen: isConversationId(id),
       pinned: !!tracked,

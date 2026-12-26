@@ -33,7 +33,7 @@ Windows 桌宠默认是正常动漫身材比例的 Gemini 半身像，坐在笔�
 
 加载优先级：
 
-1. **自定义 Pets v2 图集**：优先读取 `~/.gemini/config/agy-capsule/desktop-pet/atlas.png`（也兼容同目录下的 `gemini-argon-v2.png`），需为 `1536 × 2288` 透明 PNG；文件损坏或尺寸不符时自动忽略并继续回退。
+1. **自定义 Pets v2 图集**：优先读取 `~/.gemini/config/agy-capsule/desktop-pet/atlas.png`（也兼容同目录下的 `gemini-argon-v2.png`），需为 `1536 × 2288` 透明 PNG；文件损坏或尺寸不符时自动忽略并继续回退。可额外放置可选的 `approval.png` 或 `approval-01.png`～`approval-NN.png` 作为「等待审批」状态的专属动画覆盖（未提供时默认复用等待动作）。
 2. **自定义逐帧素材**：目录中没有有效的 Pets v2 图集，但包含至少一张可读的状态帧 PNG（如 `idle.png`、`running-01.png`）时，优先加载该目录中的逐帧素材，不再被内置图集覆盖。
 3. **内置默认素材**：上述均不存在或无效时，回退到插件内置的 `pet-assets/gemini-argon-v2.png`（若不存在则回退内置逐帧素材）。
 

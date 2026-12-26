@@ -192,6 +192,57 @@ function visibleLocalRequestError(request, steps) {
   return resumed ? classifyRequestError() : error;
 }
 
+const LOOKUP_TOOLS = new Set([
+  'read_file', 'view_file', 'view_file_outline', 'view_code_item',
+  'grep_search', 'find_by_name', 'list_dir',
+  'search_web', 'read_url_content', 'search_marketplace',
+  'read_resource', 'list_resources', 'list_plugin_accounts',
+]);
+
+export function isLookupToolCall(name, argsText = '') {
+  const n = String(name || '').toLowerCase();
+  if (!n) return false;
+  if (LOOKUP_TOOLS.has(n)) return true;
+  if (/(^|_)(read|view|grep|find|search|list|fetch|query|lookup)($|_)/.test(n)) return true;
+  if (n === 'invoke_subagent') {
+    try {
+      const parsed = JSON.parse(argsText);
+      return /^(research|browser)$/i.test(String(parsed?.TypeName || ''));
+    } catch { return false; }
+  }
+  if (n === 'call_mcp_tool') {
+    try {
+      const parsed = JSON.parse(argsText);
+      return /^(read_text|query|snapshot|fetch|navigate|search|list_databases|reference)$/i.test(String(parsed?.ToolName || ''));
+    } catch { return false; }
+  }
+  if (n === 'run_command') {
+    let cmd = '';
+    try {
+      const parsed = JSON.parse(argsText);
+      cmd = String(parsed?.CommandLine ?? parsed?.command ?? parsed?.cmd ?? '');
+    } catch { return false; }
+    if (!cmd || /[;&|><`\r\n]|\$?\(/.test(cmd)) return false;
+    return /^\s*(rg|fd|grep|findstr|dir|ls|cat|type|head|tail|Get-Content|Get-ChildItem|Select-String|where\.exe|git\s+(status|log|diff|show|branch))\b/i.test(cmd);
+  }
+  return false;
+}
+
+export function isUserPromptToolCall(name, argsText = '') {
+  const n = String(name || '').toLowerCase();
+  if (!n) return false;
+  if (n === 'ask_question') return true;
+  if (n === 'notify_user' || n === 'write_file' || n === 'edit_file') {
+    try {
+      const parsed = JSON.parse(argsText);
+      if (!parsed || typeof parsed !== 'object') return false;
+      if (n === 'notify_user') return parsed.BlockedOnUser === true;
+      return parsed.ArtifactMetadata?.RequestFeedback === true || parsed.RequestFeedback === true;
+    } catch { return false; }
+  }
+  return false;
+}
+
 export function readConversationSnapshot(dbPath, includeTurnMetrics = true) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   let rawRows = [];
@@ -216,7 +267,17 @@ export function readConversationSnapshot(dbPath, includeTurnMetrics = true) {
     if (includeTurnMetrics) metricsUserStepIndex = db.prepare('SELECT idx FROM steps WHERE step_type = 14 ORDER BY idx DESC LIMIT 1').get()?.idx ?? null;
     const firstTurnStep = subagent ? 0 : userStepIndex ?? metricsUserStepIndex;
     if (firstTurnStep !== null) {
-      turnSteps = db.prepare('SELECT idx, step_type, status, metadata FROM steps WHERE idx >= ? ORDER BY idx').all(firstTurnStep).map(step => {
+      const rawSteps = db.prepare('SELECT idx, step_type, status, metadata FROM steps WHERE idx >= ? ORDER BY idx').all(firstTurnStep);
+      let lastRelevantIdx = null;
+      for (let i = rawSteps.length - 1; i >= 0; i--) {
+        const s = rawSteps[i];
+        if ((s.step_type === 14 && s.status === 11) || s.step_type === 101 || s.step_type === 17) continue;
+        lastRelevantIdx = s.idx;
+        break;
+      }
+      const hasStepPayload = db.prepare("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'step_payload'").get();
+      const payloadStmt = hasStepPayload ? db.prepare('SELECT step_payload FROM steps WHERE idx = ?') : null;
+      turnSteps = rawSteps.map(step => {
         const fields = parsePbMap(Buffer.from(step.metadata || []));
         const stamp = fields.get(7)?.[0] || fields.get(8)?.[0];
         const time = stamp ? parsePbMap(stamp) : new Map();
@@ -233,8 +294,59 @@ export function readConversationSnapshot(dbPath, includeTurnMetrics = true) {
             else if (status === 2 || status === 3) inputStartedAtMs ??= epoch(item.get(2)?.[0]);
           }
         }
+        let isLookupTool = false;
+        if (step.step_type !== 14 && step.step_type !== 15 && [1, 2, 8, 9, 11].includes(step.status)) {
+          const tcBuf = fields.get(4)?.[0];
+          if (Buffer.isBuffer(tcBuf)) {
+            const tc = parsePbMap(tcBuf);
+            const nameBuf = tc.get(2)?.[0];
+            const argsBuf = tc.get(3)?.[0];
+            const toolName = Buffer.isBuffer(nameBuf) ? nameBuf.toString('utf8') : '';
+            const toolArgs = Buffer.isBuffer(argsBuf) ? argsBuf.toString('utf8') : '';
+            isLookupTool = isLookupToolCall(toolName, toolArgs);
+          }
+        }
+        let isThinkingOnly = false;
+        let hasPendingToolCalls = false;
+        let hasUserPromptTool = false;
+        const needPayload = payloadStmt && step.step_type === 15 && (step.status === 8 || (step.status === 3 && step.idx === lastRelevantIdx));
+        if (needPayload) {
+          try {
+            const pRow = payloadStmt.get(step.idx);
+            if (pRow?.step_payload) {
+              const prBuf = parsePbMap(Buffer.from(pRow.step_payload)).get(20)?.[0];
+              if (Buffer.isBuffer(prBuf)) {
+                const pr = parsePbMap(prBuf);
+                const toolCalls = (pr.get(7) || []).filter(Buffer.isBuffer);
+                const hasToolCalls = toolCalls.length > 0;
+                if (step.status === 8) {
+                  const r1 = pr.get(1)?.[0];
+                  const r3 = pr.get(3)?.[0];
+                  const r8 = pr.get(8)?.[0];
+                  const replyText = ((Buffer.isBuffer(r1) ? r1.toString('utf8') : '') || (Buffer.isBuffer(r8) ? r8.toString('utf8') : '')).trim();
+                  const thinkingText = (Buffer.isBuffer(r3) ? r3.toString('utf8') : '').trim();
+                  isThinkingOnly = Boolean(thinkingText) && !replyText && !hasToolCalls;
+                } else if (step.status === 3 && hasToolCalls) {
+                  hasPendingToolCalls = true;
+                  for (const tcRaw of toolCalls) {
+                    const tc = parsePbMap(tcRaw);
+                    const nameBuf = tc.get(2)?.[0];
+                    const argsBuf = tc.get(3)?.[0];
+                    const tName = Buffer.isBuffer(nameBuf) ? nameBuf.toString('utf8') : '';
+                    const tArgs = Buffer.isBuffer(argsBuf) ? argsBuf.toString('utf8') : '';
+                    if (isUserPromptToolCall(tName, tArgs)) {
+                      hasUserPromptTool = true;
+                      break;
+                    }
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
         return {
           idx: step.idx, step_type: step.step_type, status: step.status,
+          isLookupTool, isThinkingOnly, hasPendingToolCalls, hasUserPromptTool,
           completedAtMs: (time.get(1)?.[0] || 0) * 1000 + (time.get(2)?.[0] || 0) / 1e6,
           recordedCompletedAtMs: epoch(fields.get(8)?.[0]),
           createdAtMs: epoch(fields.get(1)?.[0]),

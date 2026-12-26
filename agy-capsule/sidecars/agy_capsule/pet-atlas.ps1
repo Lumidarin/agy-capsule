@@ -7,6 +7,7 @@ $petRows = @(
 )
 $petFrames = @{}
 $petAtlas = $null
+$approvalFrames = if ($petAssets.ApprovalFrames) { @($petAssets.ApprovalFrames) } else { @() }
 $sheet = $petAssets.Atlas
 if ($sheet) {
     try {
@@ -43,7 +44,21 @@ function Update-AtlasPet {
         $script:petState = $state
         $script:petRow = -1
     }
+    if ($state -eq 'approval' -and $approvalFrames.Count -gt 0) {
+        $script:petGreeting = $false
+        $now = $petClock.ElapsedMilliseconds
+        if ($script:petRow -ne 12) {
+            $script:petRow = 12; $script:petCol = 0
+            $script:petNext = $now + 200
+        } elseif ($motion -and $approvalFrames.Count -gt 1 -and $now -ge $script:petNext) {
+            $script:petCol = ($script:petCol + 1) % $approvalFrames.Count
+            $script:petNext = $now + 200
+        }
+        $sprite.Source = $approvalFrames[$script:petCol]
+        return
+    }
     $row = switch ($state) {
+        'approval' { 6 }
         'running' { 7 }
         'streaming' { 7 }
         'thinking' { 8 }

@@ -9,7 +9,9 @@ import { PassThrough, Writable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 import { createDesktopPet, desktopPetTurnState } from '../agy-capsule/sidecars/agy_capsule/desktop_pet.mjs';
+import { isLookupToolCall, isUserPromptToolCall, readConversationSnapshot } from '../agy-capsule/sidecars/agy_capsule/conversation_db.mjs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../agy-capsule/sidecars/agy_capsule/settings.mjs';
 
 test('desktop pet is opt-in and uses recorded state before the active-step fallback', () => {
@@ -194,6 +196,8 @@ test('Windows desktop pet resolves user overrides safely and falls back on missi
       failedW = if ($failedFrames.Count -gt 0) { $failedFrames[0].PixelWidth } else { 0 }
       runningCount = $runningFrames.Count
       runningW = if ($runningFrames.Count -gt 0) { $runningFrames[0].PixelWidth } else { 0 }
+      approvalCount = $res.ApprovalFrames.Count
+      approvalW = if ($res.ApprovalFrames.Count -gt 0) { $res.ApprovalFrames[0].PixelWidth } else { 0 }
     } | ConvertTo-Json -Compress
   `, { USERPROFILE: root });
 
@@ -227,8 +231,28 @@ test('Windows desktop pet resolves user overrides safely and falls back on missi
   const rCustomAtlas = probe();
   assert.equal(rCustomAtlas.mode, 'atlas');
   assert.equal(rCustomAtlas.atlasPath, join(custom, 'atlas.png'));
+  assert.equal(rCustomAtlas.approvalCount, 0);
+
+  // 5b. Optional approval-*.png overrides load alongside atlas.png without locking files, while corrupt approval.png is ignored.
+  writeFileSync(join(custom, 'approval.png'), Buffer.from('corrupt'));
+  assert.equal(probe().approvalCount, 0);
+  unlinkSync(join(custom, 'approval.png'));
+  writeFileSync(join(custom, 'approval-01.png'), frameCustom);
+  writeFileSync(join(custom, 'approval-02.png'), frameCustom);
+  const rApprovalOverride = probe();
+  assert.equal(rApprovalOverride.mode, 'atlas');
+  assert.equal(rApprovalOverride.approvalCount, 2);
+  assert.equal(rApprovalOverride.approvalW, 32);
+
+  // 5c. Custom approval-*.png alone keeps the built-in Pets v2 atlas (does not trigger legacy frame mode).
   unlinkSync(join(custom, 'atlas.png'));
   unlinkSync(join(custom, 'gemini-argon-v2.png'));
+  const rApprovalWithBuiltin = probe();
+  assert.equal(rApprovalWithBuiltin.mode, 'atlas');
+  assert.equal(rApprovalWithBuiltin.atlasPath, join(builtin, 'gemini-argon-v2.png'));
+  assert.equal(rApprovalWithBuiltin.approvalCount, 2);
+  unlinkSync(join(custom, 'approval-01.png'));
+  unlinkSync(join(custom, 'approval-02.png'));
 
   // 6. Corrupt custom legacy frame alone must NOT disable the built-in Pets v2 atlas.
   writeFileSync(join(custom, 'idle.png'), Buffer.from('corrupt'));
@@ -256,4 +280,163 @@ test('Windows desktop pet resolves user overrides safely and falls back on missi
   assert.equal(rPartialCustomFrames.runningW, 32);
   assert.equal(rPartialCustomFrames.failedCount, 1);
   assert.equal(rPartialCustomFrames.failedW, 16);
+});
+
+function pbVarint(value) {
+  let n = BigInt(value);
+  const out = [];
+  do {
+    let byte = Number(n & 0x7fn);
+    n >>= 7n;
+    if (n > 0n) byte |= 0x80;
+    out.push(byte);
+  } while (n > 0n);
+  return Buffer.from(out);
+}
+function pbBytes(field, buf) {
+  const data = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), 'utf8');
+  return Buffer.concat([pbVarint((field << 3) | 2), pbVarint(data.length), data]);
+}
+function pbInt(field, value) {
+  return Buffer.concat([pbVarint((field << 3) | 0), pbVarint(value)]);
+}
+function pbTimestamp(epochMs) {
+  const sec = Math.floor(epochMs / 1000);
+  const nanos = Math.round((epochMs % 1000) * 1e6);
+  return Buffer.concat([pbInt(1, sec), ...(nanos ? [pbInt(2, nanos)] : [])]);
+}
+function pbToolCall(name, argsObj) {
+  return Buffer.concat([pbBytes(2, name), pbBytes(3, JSON.stringify(argsObj))]);
+}
+function pbStepMeta({ createdAtMs = 1_700_000_000_000, completedAtMs = 0, toolCall = null } = {}) {
+  return Buffer.concat([
+    pbBytes(1, pbTimestamp(createdAtMs)),
+    ...(completedAtMs ? [pbBytes(8, pbTimestamp(completedAtMs))] : []),
+    ...(toolCall ? [pbBytes(4, toolCall)] : []),
+  ]);
+}
+function pbPlannerPayload({ reply = '', thinking = '', toolCalls = [] } = {}) {
+  const pr = Buffer.concat([
+    ...(reply ? [pbBytes(1, reply)] : []),
+    ...(thinking ? [pbBytes(3, thinking)] : []),
+    ...toolCalls.map(tc => pbBytes(7, tc)),
+  ]);
+  return pbBytes(20, pr);
+}
+
+test('lookup and user-prompt tool classifiers handle read-only, compound, and JSON boundaries safely', () => {
+  assert.equal(isLookupToolCall('read_file', '{}'), true);
+  assert.equal(isLookupToolCall('grep_search', '{}'), true);
+  assert.equal(isLookupToolCall('search_web', '{}'), true);
+  assert.equal(isLookupToolCall('invoke_subagent', JSON.stringify({ TypeName: 'research' })), true);
+  assert.equal(isLookupToolCall('invoke_subagent', JSON.stringify({ TypeName: 'self' })), false);
+  assert.equal(isLookupToolCall('call_mcp_tool', JSON.stringify({ ToolName: 'read_text' })), true);
+  assert.equal(isLookupToolCall('call_mcp_tool', JSON.stringify({ ToolName: 'click' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'git status' })), true);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'rg foo src/' })), true);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'git status && npm run build' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'cat script.sh | sh' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'ls\nnpm run build' })), false);
+  assert.equal(isLookupToolCall('run_command', JSON.stringify({ CommandLine: 'ls > out.txt' })), false);
+  assert.equal(isLookupToolCall('edit_file', '{}'), false);
+
+  assert.equal(isUserPromptToolCall('ask_question', '{}'), true);
+  assert.equal(isUserPromptToolCall('notify_user', JSON.stringify({ BlockedOnUser: true })), true);
+  assert.equal(isUserPromptToolCall('notify_user', JSON.stringify({ BlockedOnUser: false })), false);
+  assert.equal(isUserPromptToolCall('write_file', JSON.stringify({ ArtifactMetadata: { RequestFeedback: true } })), true);
+  assert.equal(isUserPromptToolCall('edit_file', JSON.stringify({ Target: 'foo', Replacement: '"RequestFeedback": true' })), false);
+});
+
+test('SQLite snapshot and desktopPetTurnState distinguish lookup thinking, planner thinking, and approval waits', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-pet-states-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const makeDb = (name, steps, executors = []) => {
+    const dbPath = join(dir, `${name}.db`);
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+        CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
+        CREATE TABLE executor_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+      `);
+      const ins = db.prepare('INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)');
+      for (const s of steps) ins.run(s.idx, s.type, s.status, s.meta || Buffer.alloc(0), s.payload || null);
+      const insEx = db.prepare('INSERT INTO executor_metadata (idx, data) VALUES (?, ?)');
+      executors.forEach((ex, i) => insEx.run(i, Buffer.concat([pbInt(1, ex.reason), pbInt(3, ex.lastStepIndex)])));
+    } finally {
+      db.close();
+    }
+    return dbPath;
+  };
+
+  const t0 = 1_700_000_000_000;
+  const userStep = { idx: 0, type: 14, status: 3, meta: pbStepMeta({ createdAtMs: t0, completedAtMs: t0 + 10 }) };
+
+  // 1. Active read_file tool -> thinking
+  const dbLookup = makeDb('lookup', [
+    userStep,
+    { idx: 1, type: 132, status: 2, meta: pbStepMeta({ createdAtMs: t0 + 50, toolCall: pbToolCall('read_file', { Path: 'a.js' }) }) },
+  ]);
+  const sLookup = readConversationSnapshot(dbLookup, true);
+  assert.equal(sLookup.turnQueue.hasActiveLookupTool, true);
+  assert.equal(desktopPetTurnState('c1', sLookup, t0 + 100), 'thinking');
+
+  // 2. Parallel read_file + edit_file -> running (mixed write work is not pure lookup)
+  const dbMixed = makeDb('mixed', [
+    userStep,
+    { idx: 1, type: 132, status: 2, meta: pbStepMeta({ createdAtMs: t0 + 50, toolCall: pbToolCall('read_file', { Path: 'a.js' }) }) },
+    { idx: 2, type: 132, status: 2, meta: pbStepMeta({ createdAtMs: t0 + 60, toolCall: pbToolCall('edit_file', { Path: 'b.js' }) }) },
+  ]);
+  const sMixed = readConversationSnapshot(dbMixed, true);
+  assert.equal(sMixed.turnQueue.hasActiveLookupTool, false);
+  assert.equal(desktopPetTurnState('c1', sMixed, t0 + 100), 'running');
+
+  // 3. Streaming planner with thinking only vs reply text -> thinking vs streaming
+  const dbThinkStream = makeDb('think-stream', [
+    userStep,
+    { idx: 1, type: 15, status: 8, meta: pbStepMeta({ createdAtMs: t0 + 50 }), payload: pbPlannerPayload({ thinking: 'analyzing...' }) },
+  ]);
+  assert.equal(desktopPetTurnState('c1', readConversationSnapshot(dbThinkStream, true), t0 + 100), 'thinking');
+
+  const dbReplyStream = makeDb('reply-stream', [
+    userStep,
+    { idx: 1, type: 15, status: 8, meta: pbStepMeta({ createdAtMs: t0 + 50 }), payload: pbPlannerPayload({ thinking: 'done', reply: 'Hello' }) },
+  ]);
+  assert.equal(desktopPetTurnState('c1', readConversationSnapshot(dbReplyStream, true), t0 + 100), 'streaming');
+
+  // 4. Explicit status=9 waiting-for-user step -> approval
+  const dbStatus9 = makeDb('status9', [
+    userStep,
+    { idx: 1, type: 132, status: 9, meta: pbStepMeta({ createdAtMs: t0 + 50, toolCall: pbToolCall('read_file', { Path: 'outside.txt' }) }) },
+  ]);
+  const sStatus9 = readConversationSnapshot(dbStatus9, true);
+  assert.equal(sStatus9.turnQueue.hasApprovalWait, true);
+  assert.equal(desktopPetTurnState('c1', sStatus9, t0 + 100), 'approval');
+
+  // 5. Buffered ask_question in completed PLANNER_RESPONSE (step not flushed yet) -> instant approval
+  const dbAsk = makeDb('ask-buffered', [
+    userStep,
+    { idx: 1, type: 15, status: 3, meta: pbStepMeta({ createdAtMs: t0 + 50, completedAtMs: t0 + 200 }), payload: pbPlannerPayload({ toolCalls: [pbToolCall('ask_question', { questions: [] })] }) },
+  ]);
+  const sAsk = readConversationSnapshot(dbAsk, true);
+  assert.equal(sAsk.turnQueue.hasApprovalWait, true);
+  assert.equal(desktopPetTurnState('c1', sAsk, t0 + 250), 'approval');
+
+  // 6. Pending non-prompt tool call stalled > 2.5s (e.g. command permission dialog) -> waiting then approval
+  const dbStall = makeDb('stall-tool', [
+    userStep,
+    { idx: 1, type: 15, status: 3, meta: pbStepMeta({ createdAtMs: t0 + 50, completedAtMs: t0 + 200 }), payload: pbPlannerPayload({ toolCalls: [pbToolCall('run_command', { CommandLine: 'npm test' })] }) },
+  ]);
+  const sStall = readConversationSnapshot(dbStall, true);
+  assert.equal(sStall.turnQueue.hasApprovalWait, false);
+  assert.equal(sStall.turnQueue.pendingToolSinceMs, t0 + 200);
+  assert.equal(desktopPetTurnState('c1', sStall, t0 + 1000), 'waiting');
+  assert.equal(desktopPetTurnState('c1', sStall, t0 + 3000), 'approval');
+
+  // 7. Terminated turn never falsely reports approval
+  const dbDone = makeDb('done', [
+    userStep,
+    { idx: 1, type: 15, status: 3, meta: pbStepMeta({ createdAtMs: t0 + 50, completedAtMs: t0 + 200 }), payload: pbPlannerPayload({ toolCalls: [pbToolCall('ask_question', {})] }) },
+  ], [{ reason: 4, lastStepIndex: 1 }]);
+  assert.equal(desktopPetTurnState('c1', readConversationSnapshot(dbDone, true), t0 + 5000), 'completed');
 });

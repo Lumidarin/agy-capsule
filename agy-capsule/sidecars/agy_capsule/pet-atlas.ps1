@@ -7,11 +7,12 @@ $petRows = @(
 )
 $petFrames = @{}
 $petAtlas = $null
+$petClips = $petAssets.Clips
 $sheet = $petAssets.Atlas
 if ($sheet) {
     try {
-        for ($row = 0; $row -lt 11; $row++) {
-            $count = if ($row -lt 9) { $petRows[$row].Count } else { 8 }
+        for ($row = 0; $row -lt $sheet.PixelHeight / 208; $row++) {
+            $count = if (-not $petClips -and $row -lt 9) { $petRows[$row].Count } else { 8 }
             for ($col = 0; $col -lt $count; $col++) {
                 $rect = [System.Windows.Int32Rect]::new($col * 192, $row * 208, 192, 208)
                 $crop = [System.Windows.Media.Imaging.CroppedBitmap]::new($sheet, $rect)
@@ -34,14 +35,75 @@ $script:petCelebrating = $false
 $atlasTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $atlasTimer.Interval = [TimeSpan]::FromMilliseconds(50)
 
-function Update-AtlasPet {
+function Update-PetMotion([int]$target, [double]$now, [bool]$motion) {
+    $near = $target -eq 11
+    if ($near) { $target = 6 }
+    if (-not $petClips[$target]) {
+        # Partial packs stay in character while the other clips are being made.
+        if ($target -eq 3) { $script:petGreeting = $false }
+        if ($target -eq 4) { $script:petCelebrating = $false; $target = 8 }
+        if (-not $petClips[8] -and $script:view.state -eq 'completed') { $script:petReviewed = $true }
+        if (-not $petClips[$target]) { $target = 0 }
+    }
+    if (-not $motion) {
+        $clip = $petClips[$target]
+        $still = if ($target -eq 0) { 0 } elseif ($clip.loop) { $clip.loop[0] } else { [Math]::Floor($clip.frames.Count / 2) }
+        $sprite.Source = $petFrames[[int]$clip.frames[$still]]
+        $script:petRow = -1
+        $atlasTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+        return
+    }
+    # Refresh-Pet also calls us on status changes. Only advance once per frame.
+    if ($script:petRow -ge 0 -and $now + 5 -lt $script:petNext) { return }
+    $row = $script:petRow
+    $clip = $petClips[$row]
+    if ($clip -and $target -ne $row -and $clip.frames[$script:petCol] -eq 0) {
+        # The shared pose is already on screen. Continue from it without repeating it.
+        $row = $script:petRow = $target
+        $script:petCol = 0
+        $clip = $petClips[$target]
+    }
+    $next = $script:petCol + 1
+    if ($row -eq 0 -and $target -ne 0 -and $script:petCol -lt $clip.frames.Count / 2) {
+        # Take the shorter path back to rest when interrupted during a slow breath.
+        $next = $script:petCol - 1
+    }
+    if ($clip.loop -and -not ($row -eq 8 -and $target -eq 8 -and $script:view.state -eq 'completed')) {
+        $start, $end = $clip.loop
+        # The pointer holds the chin-rest pose. A state change plays the release.
+        if ($target -eq $row) {
+            if ($near -and $script:petCol -eq $start) { $next = $start }
+            elseif ($next -eq $end + 1) { $next = $start }
+        } elseif ($row -ne 5 -and $script:petCol -lt $start) {
+            # Reverse a brief hover or thinking gesture before it reaches the held pose.
+            $next = $script:petCol - 1
+        } elseif ($next -eq $start + 1) { $next = $end + 1 }
+    }
+    # Cell 0 is the common pose. Take the latest request at the next authored join.
+    if (-not $clip -or $next -ge $clip.frames.Count -or ($target -ne $row -and $clip.frames[$next] -eq 0)) {
+        if ($row -eq $target) {
+            if ($row -eq 3) { $script:petGreeting = $false; $target = 0 }
+            if ($row -eq 4) { $script:petCelebrating = $false; $target = 8 }
+            if ($row -eq 8 -and $script:view.state -eq 'completed') { $script:petReviewed = $true; $target = 0 }
+        }
+        $script:petRow = if ($petClips[$target]) { $target } else { 0 }
+        $clip = $petClips[$script:petRow]
+        $next = 0
+    }
+    $script:petCol = $next
+    $sprite.Source = $petFrames[[int]$clip.frames[$next]]
+    $script:petNext += 1000.0 / 24
+    if ($script:petNext -le $now) { $script:petNext = $now + 1000.0 / 24 }
+    # Schedule against the clip clock so late dispatcher ticks don't accumulate drift.
+    $atlasTimer.Interval = [TimeSpan]::FromMilliseconds([Math]::Max(10.0, [Math]::Ceiling($script:petNext - $now) - 5))
+}
+
+function Update-AtlasPet([bool]$motion = [System.Windows.SystemParameters]::ClientAreaAnimation) {
     $state = $script:view.state
-    $motion = [System.Windows.SystemParameters]::ClientAreaAnimation
     if ($state -ne $script:petState) {
         $script:petCelebrating = $state -eq 'completed' -and $motion
         $script:petReviewed = $false
         $script:petState = $state
-        $script:petRow = -1
     }
     $row = switch ($state) {
         'running' { 7 }
@@ -68,7 +130,9 @@ function Update-AtlasPet {
     }
     $sourceRow = if ($row -eq 11) { 6 } else { $row }
     $now = $petClock.ElapsedMilliseconds
-    if ($row -ne $script:petRow) {
+    if ($petClips) { Update-PetMotion $row $now $motion; return }
+    # Several conversation states share an action. Only a change of row restarts it.
+    if ($row -ne $script:petRow -or -not $motion) {
         $script:petRow = $row; $script:petCol = 0
         $script:petNext = $now + $petRows[$sourceRow][0]
     } elseif ($motion -and $now -ge $script:petNext) {

@@ -42,6 +42,42 @@ function Read-PetsV2Atlas([string]$file) {
     return $null
 }
 
+# Continuous clips use the same 8-column grid as Pets v2, with a variable number of rows.
+function Read-PetMotion([string]$dir) {
+    $file = Join-Path $dir 'motion.json'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    try {
+        $manifest = Get-Content -LiteralPath $file -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
+        $path = Join-Path $dir 'motion.png'
+        $sheet = Read-Frame $path
+        if ($sheet.PixelWidth -ne 1536 -or $sheet.PixelHeight % 208 -ne 0) { return }
+        $count = $sheet.PixelHeight / 208 * 8
+        $names = @{0='idle'; 3='wave'; 4='stretch'; 5='failed'; 6='waiting'; 7='typing'; 8='reading'}
+        $clips = @{}
+        foreach ($row in $names.Keys) {
+            $clip = $manifest.($names[$row])
+            if ($null -eq $clip) { continue }
+            if ($clip.frames -isnot [array] -or $clip.frames.Count -eq 0 -or $clip.frames[0] -ne 0) { return }
+            foreach ($i in $clip.frames) {
+                if ($i -isnot [int] -and $i -isnot [long] -or $i -lt 0 -or $i -ge $count) { return }
+            }
+            # Reading can also sustain the focused pose while the model is thinking.
+            if ($row -in 5,6 -or ($row -eq 8 -and $null -ne $clip.loop)) {
+                if ($clip.loop -isnot [array] -or $clip.loop.Count -ne 2) { return }
+                foreach ($i in $clip.loop) {
+                    if ($i -isnot [int] -and $i -isnot [long]) { return }
+                }
+                $a, $b = $clip.loop
+                if ($a -lt 1 -or $a -gt $b -or $b -ge $clip.frames.Count - 1) { return }
+            } elseif ($null -ne $clip.loop) { return }
+            $clips[$row] = $clip
+        }
+        if ($clips[0]) {
+            return @{ Mode='motion'; Atlas=$sheet; AtlasPath=$path; Clips=$clips; FrameDirs=@($dir) }
+        }
+    } catch { }
+}
+
 function Read-FrameList([string[]]$paths) {
     foreach ($path in $paths) {
         if ([string]::IsNullOrWhiteSpace($path)) { continue }
@@ -101,6 +137,8 @@ function Test-HasCustomFrameSprites([string]$dir) {
 function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') {
     $hasCustomDir = (-not [string]::IsNullOrWhiteSpace($CustomDir)) -and (Test-Path -LiteralPath $CustomDir -PathType Container)
     if ($hasCustomDir) {
+        $motion = Read-PetMotion $CustomDir
+        if ($motion) { return $motion }
         foreach ($name in @('atlas.png', 'gemini-argon-v2.png')) {
             $hit = Read-PetsV2Atlas (Join-Path $CustomDir $name)
             if ($hit) {
@@ -113,7 +151,7 @@ function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') 
             }
         }
         if (Test-HasCustomFrameSprites $CustomDir) {
-            # Custom legacy frame sprites intentionally override the built-in Pets v2 atlas.
+            # Custom frame sprites take precedence over all bundled assets.
             return @{
                 Mode = 'frames'
                 Atlas = $null
@@ -122,6 +160,8 @@ function Resolve-DesktopPetAssets([string]$BuiltinDir, [string]$CustomDir = '') 
             }
         }
     }
+    $motion = Read-PetMotion $BuiltinDir
+    if ($motion) { return $motion }
     $builtinAtlas = Read-PetsV2Atlas (Join-Path $BuiltinDir 'gemini-argon-v2.png')
     if ($builtinAtlas) {
         return @{

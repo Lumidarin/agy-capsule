@@ -103,6 +103,7 @@ test('pet targets the displayed project, tracks its new chat, and closes with th
 });
 
 const petAssetsScript = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/pet-assets.ps1', import.meta.url));
+const petAtlasScript = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/pet-atlas.ps1', import.meta.url));
 
 function makeSolidPng(width, height, rgba = [0, 0, 0, 255]) {
   const chunk = (type, data) => {
@@ -149,6 +150,97 @@ function runPetAssetsProbe(psBody, envExtra = {}) {
   assert.equal(res.status, 0, res.stdout + res.stderr);
   return JSON.parse(res.stdout.trim());
 }
+
+test('the bundled motion atlas covers every Windows action at a shared resting pose', { skip: process.platform !== 'win32' }, t => {
+  const custom = mkdtempSync(join(tmpdir(), 'agy override '));
+  t.after(() => rmSync(custom, { recursive: true, force: true }));
+  writeFileSync(join(custom, 'idle.png'), makeSolidPng(16, 16));
+  const result = runPetAssetsProbe(`
+    $dir = Join-Path (Split-Path -Parent $env:PET_SCRIPT) 'pet-assets'
+    $pack = Resolve-DesktopPetAssets $dir
+    $custom = Resolve-DesktopPetAssets $dir $env:PET_OVERRIDE
+    [pscustomobject]@{
+      mode = $pack.Mode
+      actions = @($pack.Clips.Keys | Sort-Object)
+      start = @($pack.Clips.Values | ForEach-Object { $_.frames[0] } | Sort-Object -Unique)
+      customMode = $custom.Mode
+    } | ConvertTo-Json -Compress
+  `, { PET_SCRIPT: petAssetsScript, PET_OVERRIDE: custom });
+  assert.deepEqual(result, { mode: 'motion', actions: [0, 3, 4, 5, 6, 7, 8], start: [0], customMode: 'frames' });
+});
+
+test('Windows pet joins clips at rest, releases held poses and preserves the phase of shared actions', { skip: process.platform !== 'win32' }, t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy motion '));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'motion.png'), makeSolidPng(1536, 416));
+  const clips = {
+    idle: { frames: [0, 1] }, wave: { frames: [0, 2] },
+    typing: { frames: [0, 3, 4, 0, 5] }, reading: { frames: [0, 6] },
+    stretch: { frames: [0, 7] }, waiting: { frames: [0, 8, 9, 10, 11], loop: [2, 3] },
+    failed: { frames: [0, 12, 13, 14], loop: [2, 2] },
+  };
+  writeFileSync(join(dir, 'motion.json'), JSON.stringify(clips));
+  const result = runPetAssetsProbe(`
+    Add-Type -AssemblyName PresentationFramework
+    $petAssets = Resolve-DesktopPetAssets $env:PET_TEST_DIR $env:PET_TEST_DIR
+    $face = [Windows.Controls.Grid]::new()
+    $sprite = [Windows.Controls.Image]::new()
+    $placeholder = [Windows.Controls.Border]::new()
+    . '${petAtlasScript.replaceAll("'", "''")}'
+    $atlasTimer.Stop()
+    $petClock = @{ElapsedMilliseconds=0}
+    $view = @{state='idle'}
+    function Show-TestFrame($state, $animate=$true) {
+        $view.state = $state
+        Update-AtlasPet $animate
+        $petClock.ElapsedMilliseconds += 42
+        $rect = $sprite.Source.SourceRect
+        $rect.X / 192 + 8 * $rect.Y / 208
+    }
+    $frames = foreach ($state in @(
+        'idle','idle','idle',
+        'running','streaming','thinking','thinking',
+        'queued','queued','waiting','interrupted','waiting','running','running',
+        'streaming','failed','failed','failed','failed','failed',
+        'completed','completed','completed','completed','completed','completed','completed'
+    )) { Show-TestFrame $state }
+    $still = Show-TestFrame failed $false
+    $hover = foreach ($target in @(11,11,11,11,0,0,11,0)) {
+        Update-PetMotion $target $petClock.ElapsedMilliseconds $true
+        $petClock.ElapsedMilliseconds += 42
+        $petClips[$script:petRow].frames[$script:petCol]
+    }
+    $petClips[8] = @{ frames=@(0,1,2,3,4); loop=@(2,3) }
+    $focus = foreach ($state in @('thinking','thinking','thinking','thinking','running','running','running')) {
+        Show-TestFrame $state
+    }
+    $petClips = $null
+    $script:petRow = -1
+    $petFrames = @{}
+    $petClock.ElapsedMilliseconds = 2000
+    $null = Show-TestFrame running
+    $petClock.ElapsedMilliseconds += 120
+    $null = Show-TestFrame streaming
+    $null = Show-TestFrame running
+    @{ frames=$frames; focus=$focus; hover=$hover; still=$still; v2Column=$script:petCol } | ConvertTo-Json -Compress
+  `, { PET_TEST_DIR: dir });
+  assert.deepEqual(result.frames, [
+    0, 2, 0,
+    3, 4, 0, 6,
+    0, 8, 9, 10, 9, 11, 0,
+    3, 4, 0, 12, 13, 13,
+    14, 0, 7, 0, 6, 0, 1,
+  ]);
+  assert.equal(result.still, 13);
+  assert.deepEqual(result.hover, [0, 8, 9, 9, 11, 0, 8, 0]);
+  assert.deepEqual(result.focus, [1, 2, 3, 2, 4, 0, 3]);
+  assert.equal(result.v2Column, 1);
+  writeFileSync(join(dir, 'motion.json'), JSON.stringify({ ...clips, failed: { frames: [0, 1], loop: [1, 1] } }));
+  writeFileSync(join(dir, 'idle.png'), makeSolidPng(16, 16));
+  assert.equal(runPetAssetsProbe(`
+    (Resolve-DesktopPetAssets $env:PET_TEST_DIR $env:PET_TEST_DIR).Mode | ConvertTo-Json
+  `, { PET_TEST_DIR: dir }), 'frames', 'missing release must fall back to the existing sprites');
+});
 
 test('Windows desktop pet resolves user overrides safely and falls back on missing or invalid files', { skip: process.platform !== 'win32' }, t => {
   const root = mkdtempSync(join(tmpdir(), 'agy pet #1 [test] '));

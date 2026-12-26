@@ -26,6 +26,14 @@ test('request failure classification follows reported errors rather than quota p
   assert.equal(classifyRequestError('failed at https://example.invalid/private?key=secret').diagnostic, 'failed at <API>');
 });
 
+test('retry wait is read in its own unit', () => {
+  for (const [wait, seconds] of [
+    ['retry in 500ms', 0.5], ['Please retry in 832.111ms.', 0.83], ['Please retry in 36.12s.', 36.12], ['retry in 30 seconds', 30],
+    ['retry in 5 minutes', 300], ['retry in 1m30s', 90], ['retry in 1h 2m 3s', 3723], ['wait 2 hours', 7200],
+    ['retry-after: 60', 60], ['Retry-After=60, more later', 60], ['retry in 10 messages', 10], ['retry in ...', null],
+  ]) assert.equal(classifyRequestError(`429 ${wait}`).retryAfterSec, seconds, wait);
+});
+
 test('colors and request failure capsule are independent, with no cancellation/overflow failure capsule', () => {
   const ui = createPresentation();
   const data = { contextTokens: 75, maxContextTokens: 100, requestError: classifyRequestError('429 Too Many Requests') };

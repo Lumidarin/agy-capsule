@@ -263,6 +263,9 @@ test('allows one-click update under ignored ancestor dotfiles repos, but blocks 
 test('installs only staged runtime files under the reload marker, rejects concurrent runs, and preserves settings', async t => {
   const instance = fixture(t);
   const { root, directory, marker, settings, installed, pluginsDirectory } = instance;
+  const customDesktopPet = join(dirname(settings), 'desktop-pet', 'atlas.png');
+  mkdirSync(dirname(customDesktopPet), { recursive: true });
+  writeFileSync(customDesktopPet, 'custom desktop pet atlas');
   let reloads = 0;
   t.after(startSelfReloadWatcher(directory, () => reloads++, { pollMs: 10, settleMs: 30 }));
   let respond, started, moves = 0;
@@ -297,6 +300,7 @@ test('installs only staged runtime files under the reload marker, rejects concur
   assert.equal(existsSync(marker), false);
   assert.deepEqual(readdirSync(pluginsDirectory), ['agy-capsule']);
   assert.equal(readFileSync(settings, 'utf8'), '{"notifyUpdates":false}');
+  assert.equal(readFileSync(customDesktopPet, 'utf8'), 'custom desktop pet atlas');
   const target = JSON.parse(readFileSync(join(directory, 'sidecar.json'), 'utf8'));
   assert.deepEqual(target, { ...JSON.parse(sidecar), command: installed.command, env: installed.env, args: installed.args });
   for (let i = 0; i < 40 && !reloads; i++) await delay(10);

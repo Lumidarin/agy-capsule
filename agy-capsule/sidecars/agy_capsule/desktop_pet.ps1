@@ -423,39 +423,28 @@ $script:dragStart = $null
 $script:focusedLocally = $false
 
 $assets = Join-Path $PSScriptRoot 'pet-assets'
+. (Join-Path $PSScriptRoot 'pet-assets.ps1')
+$customAssets = Get-CustomDesktopPetDirectory
+$petAssets = Resolve-DesktopPetAssets -BuiltinDir $assets -CustomDir $customAssets
 $frameCache = @{}
 $script:frames = @()
 $script:frameIndex = 0
 $script:drawnState = ''
 $frameTimer = [System.Windows.Threading.DispatcherTimer]::new()
 $frameTimer.Interval = [TimeSpan]::FromMilliseconds(83)
-function Read-Frame($file) {
-    $image = [System.Windows.Media.Imaging.BitmapImage]::new()
-    $image.BeginInit()
-    $image.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-    $image.UriSource = [Uri]::new($file)
-    $image.EndInit()
-    $image.Freeze()
-    return $image
-}
 function Show-Sprite([string]$state) {
     if ($script:drawnState -eq $state) { return }
     $script:drawnState = $state
     $frameTimer.Stop()
     if (-not $frameCache.ContainsKey($state)) {
-        $files = @(Get-ChildItem -LiteralPath $assets -Filter "$state-*.png" -File -ErrorAction SilentlyContinue |
-            Where-Object Name -Match ('^' + $state + '-[0-9]{2}\.png$') | Sort-Object Name)
-        if ($files.Count -eq 0) {
-            $files = @(Get-Item -LiteralPath (Join-Path $assets "$state.png") -ErrorAction SilentlyContinue)
+        $loaded = @()
+        foreach ($dir in $petAssets.FrameDirs) {
+            $loaded = @(Read-StateFrames $dir $state)
+            if ($loaded.Count -gt 0) { break }
         }
-        if ($files.Count -eq 0 -and $state -ne 'idle') {
-            $files = @(Get-Item -LiteralPath (Join-Path $assets 'idle.png') -ErrorAction SilentlyContinue)
-        }
-        $frameCache[$state] = @(foreach ($file in $files) {
-            try { Read-Frame $file.FullName } catch { }
-        })
+        $frameCache[$state] = $loaded
     }
-    $script:frames = $frameCache[$state]
+    $script:frames = @($frameCache[$state])
     $script:frameIndex = 0
     $sprite.Source = if ($script:frames.Count) { $script:frames[0] } else { $null }
     $placeholder.Visibility = if ($sprite.Source) { 'Collapsed' } else { 'Visible' }

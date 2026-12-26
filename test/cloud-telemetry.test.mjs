@@ -27,6 +27,34 @@ const readFixture = (overrides = {}) => {
   return vm.runInNewContext(`(${readCloudTrajectory.toString()})`, { document: { getElementById: () => root } })(cloudId);
 };
 
+test('a remote composer supplies the exact request limit when step metadata omits it', () => {
+  const read = vm.runInNewContext(`(${readCloudTrajectory.toString()})`, { document: { getElementById: () => null } });
+  const state = {
+    conversationId: cloudId,
+    trajectorySlice: {
+      conversationId: cloudId, metadata: {}, totalStepsLength: 2, totalGeneratorMetadataLength: 1,
+      stepsInSlice: [userStep, { type: 15, status: 3, metadata: {
+        modelUsage: { inputTokens: 1200, cacheReadTokens: 8800, outputTokens: 240 },
+      } }],
+    },
+    contextWindowUsage: { generatorMetadataIndex: 0, lastStepIndex: 1, maxContextTokens: 50000, estimatedTokensUsed: 10240 },
+  };
+  const snapshot = readCloudConversationSnapshot(read(cloudId, state));
+  assert.equal(snapshot.contextTokens, 10000);
+  assert.equal(snapshot.cachedIn, 8800);
+  assert.equal(snapshot.maxContextTokens, 50000);
+  for (const change of [{ lastStepIndex: 0 }, { generatorMetadataIndex: 1 }, { estimatedAfterCompaction: true }, { maxContextTokens: -1 }]) {
+    const raw = read(cloudId, { ...state, contextWindowUsage: { ...state.contextWindowUsage, ...change } });
+    assert.equal(raw.steps.at(-1).maxContextTokens, 0);
+  }
+  assert.equal(read('other', state), null);
+  assert.equal(read(cloudId, { ...state, conversationId: 'other' }), null);
+  state.trajectorySlice.stepsInSlice[1].metadata.modelInfo = { maxTokens: 80000 };
+  assert.equal(read(cloudId, state).steps.at(-1).maxContextTokens, 80000);
+  state.trajectorySlice.metadata.parentConversationId = 'parent';
+  assert.equal(read(cloudId, state), null);
+});
+
 test('cloud timing uses the last linked generator request, with the SQLite TPS formula', () => {
   const raw = readFixture({ generatorMetadatasInSlice: [chatModel(1, { usage: {
     outputTokens: 140n, responseOutputTokens: 90n, thinkingOutputTokens: 50n,

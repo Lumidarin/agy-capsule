@@ -288,6 +288,46 @@ await test('Injected cloud reader runs without imports and rejects stale compose
   assert.equal(await read(owner), false, 'a main view swap invalidates the pending read even without a route change');
 });
 
+await test('Shared window uses its exact remote composer when the page tree only has a tail, then switches back', async () => {
+  const browser = await chromium.launch(launch);
+  try {
+    const page = await browser.newPage();
+    const local = '11111111-1111-1111-1111-111111111111', remote = '22222222-2222-2222-2222-222222222222';
+    await page.setContent(`<main id="root" data-testid="conversation-view" data-cascade-id="${local}"><div class="agy-composer-footer"><div><button>Model</button></div></div></main>`);
+    await page.evaluate(buildRuntimeBundle(owner).code);
+    const context = page.locator('[data-k="pillCtx"]');
+    const data = snapshot();
+    await apply(page, data);
+    assert.equal(await context.innerText(), '50%');
+    await page.evaluate(remote => {
+      const main = document.querySelector('main');
+      main.dataset.cascadeId = remote;
+      const step = {type: 15, status: 3, metadata: {modelUsage: {inputTokens: 1200, cacheReadTokens: 8800}}};
+      const full = { conversationId: remote, metadata: {}, totalStepsLength: 2, totalGeneratorMetadataLength: 1,
+        stepsInSlice: [{type: 14, status: 3}, step] };
+      main.__reactContainer$fixture = {memoizedProps: {trajectorySlice: {...full, stepsInSlice: [step], stepsSlice: { startIndex: -1 }}}};
+      const state = {conversationId: remote, trajectorySlice: full,
+        contextWindowUsage: {lastStepIndex: 1, generatorMetadataIndex: 0, maxContextTokens: 50000, estimatedTokensUsed: 10240}};
+      const provider = {getState: () => state};
+      main.querySelector('.agy-composer-footer > div').__reactFiber$fixture = {
+        memoizedProps: {value: {getAgentStates: () => new Map([[remote, {provider}]])}},
+      };
+    }, remote);
+    const read = () => page.evaluate(({owner, remote}) =>
+      __agyCapsuleDeck.readCloudTelemetry(owner, location.pathname, remote), {owner, remote});
+    const sample = readCloudConversationSnapshot(await read());
+    assert.equal(sample.cachedIn, 8800);
+    await apply(page, { ...sample, prefs: data.prefs });
+    assert.equal(await context.innerText(), '20%');
+    await page.locator('main').evaluate((el, id) => { el.dataset.cascadeId = id; }, local);
+    assert.equal(await read(), false);
+    await apply(page, data);
+    assert.equal(await context.innerText(), '50%');
+  } finally {
+    await browser.close();
+  }
+});
+
 await test('Cloud-only timing suppression leaves no space and clears when local data returns', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());

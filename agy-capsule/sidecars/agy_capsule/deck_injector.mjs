@@ -3272,8 +3272,11 @@ function installRuntime(owner, hash, vscodeSidebar) {
         try { return readCloudTrajectory(convId); } catch { return null; }
       }
       if (!matching.length) return false;
-      if (!matching.some(entry => entry.view && conversationIdOf(entry.view) === convId)) return null;
-      try { return readCloudTrajectory(convId); } catch { return null; }
+      const pane = matching.find(entry => entry.view && conversationIdOf(entry.view) === convId);
+      if (!pane) return null;
+      let state;
+      try { state = readConversationState(pane.footer, convId); } catch {}
+      try { return readCloudTrajectory(convId, state); } catch { return null; }
     },
     apply(next, path, caller, id, paneKey) {
       if (caller < owner) return 'superseded';

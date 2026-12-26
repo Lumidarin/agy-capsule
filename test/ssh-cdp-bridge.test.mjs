@@ -150,6 +150,41 @@ test('parseAntigravitySshCommand extracts target and connection options while ig
   );
 });
 
+test('bare bash tunnels require the exact desktop-owned SSH command', () => {
+  const cmd = '"C:\\Windows\\System32\\OpenSSH\\ssh.exe"  -T -D 8462 remote-box bash';
+  assert.equal(parseAntigravitySshCommand(cmd), null);
+  const desktop = { desktopParent: true };
+  assert.deepEqual(parseAntigravitySshCommand(cmd, desktop), { target: 'remote-box', extraArgs: [] });
+  for (const line of [cmd + ' -c echo', cmd.replace('8462', '0'), cmd.replace('8462', '65536'),
+    cmd.replace('-T ', ''), cmd.replace('-D', '-R'), cmd.replace('8462', '0.0.0.0:8462')]) {
+    assert.equal(parseAntigravitySshCommand(line, desktop), null, line);
+  }
+});
+
+test('Windows discovery forwards only verified bare bash targets and existing managed tunnels', async () => {
+  const rows = [
+    { command: 'ssh.exe -T -D 8462 personal bash', desktopParent: false },
+    { command: 'ssh.exe -T -D 8463 desktop bash', desktopParent: true },
+    { command: 'ssh.exe -T -D 127.0.0.1:8464 -o RemoteCommand=none hub sh -s', desktopParent: false },
+  ];
+  const targets = [];
+  const bridge = createSshCdpBridge({
+    platform: 'win32', isRemoteHost: false, readPortImpl: () => '51454',
+    execFileImpl: async () => ({ stdout: rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n' }),
+    spawnImpl: (_bin, args) => {
+      targets.push(args.at(-2));
+      const child = new EventEmitter();
+      child.exitCode = null;
+      child.stdin = { end: () => child.emit('exit', 0) };
+      return child;
+    },
+  });
+  try {
+    await bridge.sync();
+    assert.deepEqual(targets, ['desktop', 'hub']);
+  } finally { await bridge.stop(); }
+});
+
 test('isRemoteSshHubSession distinguishes remote SSH hub hosts from local desktop hosts', t => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-remote-detect-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

@@ -4,11 +4,15 @@
 
 ## 中文
 
-当你在本地电脑（macOS / Windows / Linux）使用 **Antigravity Desktop** 通过 SSH 连接到远程 Linux 服务器时：
+先看 **Antigravity Desktop** 打开 SSH 项目时是否出现独立窗口。
+
+**同一窗口切换本地和远程对话**时，如果页面仍由本地主机提供，底栏由本地插件负责。找不到对应的本地数据库时，插件会按会话 ID 读取当前输入框的统计。页面只加载了部分记录时，完整上下文和整轮统计可能不可用。手动填写 SSH 主机只能建立转发，无法改变页面归属。
+
+**独立 SSH 窗口**按以下步骤配置。
 
 - `agy-capsule` 插件的 sidecar 进程运行在**远程 Linux 服务器**上，侧栏统计在安装并启用插件后即可直接使用。
 - **底栏胶囊**需要由远程 sidecar 通过本地 Antigravity Desktop 的调试端口（CDP）注入到本地渲染窗口中。由于两者的文件系统与本地回环网络隔离，需要通过 SSH 反向转发，将本地随机调试端口映射到远程。本地插件默认在后台维护转发，并为每条隧道保存独立的端口记录。
-- 远程 `agy-capsule` 会按远程语言服务器发布的 `httpsPort`（位于远程 `~/.gemini/antigravity/daemon/ls_<hash>.json`）精确匹配对应的 SSH 远程窗口，因此**本地窗口与远程窗口可以同时显示各自的底栏胶囊，互不干扰**。
+- 远端插件按远程语言服务器在 `~/.gemini/antigravity/daemon/ls_<hash>.json` 中发布的 `httpPort` 或 `httpsPort` 匹配独立窗口。两端分别读取各自的对话记录。
 
 ### 前提条件
 
@@ -83,11 +87,15 @@ SSH 远程窗口提示 F1，不一定是本机调试端口没开，也可能是�
 
 ## English
 
-When you use **Antigravity Desktop** on your local machine (macOS / Windows / Linux) to connect to a remote Linux server over SSH:
+First check whether **Antigravity Desktop** opens a separate SSH window.
+
+**Shared window.** If the local host serves the page for both local and remote chats, the local plugin owns the footer. When no matching local database exists, it reads the current composer's statistics by conversation ID. A partial history may lack full context or turn totals. Manually specifying the SSH host sets up forwarding but does not change which host serves the page.
+
+**Separate SSH window.** Follow the setup below.
 
 - The `agy-capsule` sidecar runs on the **remote Linux server**, so the sidebar works immediately after installing and enabling the plugin on the remote host.
 - The **footer capsule** requires the remote sidecar to reach your local Antigravity Desktop debugging port (CDP). Because the two hosts have separate filesystems and loopback networks, the local random debugging port must be reverse-forwarded over SSH. The local plugin manages forwarding in the background by default and publishes a separate port record for each tunnel.
-- The remote `agy-capsule` matches the remote SSH window strictly by the `httpsPort` published in the remote host's `~/.gemini/antigravity/daemon/ls_<hash>.json`, so **local and remote windows can each show their own footer capsules without interfering with each other**.
+- The remote plugin matches the window to the `httpPort` or `httpsPort` published in `~/.gemini/antigravity/daemon/ls_<hash>.json` on the remote host. Each host reads its own conversation records.
 
 ### Prerequisites
 

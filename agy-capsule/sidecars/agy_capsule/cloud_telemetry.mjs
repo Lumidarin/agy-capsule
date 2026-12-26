@@ -4,12 +4,8 @@ import { classifyRequestError } from './errors.mjs';
 
 // Runs inside the Antigravity renderer via buildRuntimeBundle().
 // Must remain self-contained (no module imports or outer closures).
-export function readCloudTrajectory(conversationId) {
+export function readCloudTrajectory(conversationId, state = null) {
   if (!conversationId || typeof conversationId !== 'string') return null;
-  const rootEl = document.getElementById('root') || document.body?.firstElementChild;
-  if (!rootEl) return null;
-  const fiberKey = Object.keys(rootEl).find(k => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
-  if (!fiberKey) return null;
 
   const toNum = value => {
     if (value === null || value === undefined || value === '') return 0;
@@ -51,29 +47,38 @@ export function readCloudTrajectory(conversationId) {
     return sec + nanos / 1e9;
   };
 
-  const container = rootEl[fiberKey];
-  const seen = new WeakSet();
-  const queue = [container?.stateNode?.current ?? container];
-  let slice = null;
-  let offset = null;
-  for (let i = 0; i < queue.length && i < 6000; i++) {
-    const fiber = queue[i];
-    if (!fiber || seen.has(fiber)) continue;
-    seen.add(fiber);
-    const ts = fiber.memoizedProps?.trajectorySlice;
-    if (ts?.conversationId === conversationId && Array.isArray(ts.stepsInSlice)) {
-      const meta = ts.metadata;
-      if (meta?.parentConversationId || meta?.subagentSpec || meta?.nestingDepth > 0) return null;
-      // A retained prefix cannot identify the latest request; prefer a full slice over a tail.
-      const start = tailStart(ts.stepsInSlice.length, ts.totalStepsLength, ts.stepsSlice?.startIndex);
-      if (meta && start !== null && (offset === null || start < offset)) {
-        slice = ts;
-        offset = start;
-        if (offset === 0) break;
-      }
+  // A remote conversation may share its window with local chats. Its own
+  // composer can have the full trajectory even when the mounted list does not.
+  const active = state?.conversationId === conversationId && state.trajectorySlice?.conversationId === conversationId
+    ? state.trajectorySlice : null;
+  const isChild = meta => meta?.parentConversationId || meta?.subagentSpec || meta?.nestingDepth > 0;
+  const startOf = ts => ts?.metadata && Array.isArray(ts.stepsInSlice)
+    ? tailStart(ts.stepsInSlice.length, ts.totalStepsLength, ts.stepsSlice?.startIndex) : null;
+  if (isChild(active?.metadata)) return null;
+  let offset = startOf(active);
+  let slice = offset === null ? null : active;
+  if (offset !== 0) {
+    const root = document.getElementById('root') || document.body?.firstElementChild;
+    const key = Object.keys(root || {}).find(k => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
+    const container = root?.[key];
+    const seen = new WeakSet();
+    const queue = [container?.stateNode?.current ?? container];
+    for (let i = 0; i < queue.length && i < 6000; i++) {
+      const fiber = queue[i];
+      if (!fiber || seen.has(fiber)) continue;
+      seen.add(fiber);
+      if (fiber.child) queue.push(fiber.child);
+      if (fiber.sibling) queue.push(fiber.sibling);
+      const ts = fiber.memoizedProps?.trajectorySlice;
+      if (ts?.conversationId !== conversationId) continue;
+      if (isChild(ts.metadata)) return null;
+      if (active && Number.isSafeInteger(active.totalStepsLength) && ts.totalStepsLength !== active.totalStepsLength) continue;
+      const start = startOf(ts);
+      if (start === null || (offset !== null && start >= offset)) continue;
+      slice = ts;
+      offset = start;
+      if (offset === 0) break;
     }
-    if (fiber.child) queue.push(fiber.child);
-    if (fiber.sibling) queue.push(fiber.sibling);
   }
   if (!slice) return null;
 
@@ -102,6 +107,18 @@ export function readCloudTrajectory(conversationId) {
       retryErrors,
     };
   });
+
+  // Some hosts omit modelInfo on the step. Only borrow the limit for the
+  // matching request, never the host's estimate of tokens used.
+  const usage = active && state.contextWindowUsage;
+  if (usage && !usage.estimatedAfterCompaction && Number.isSafeInteger(usage.maxContextTokens) &&
+      usage.maxContextTokens > 0 && Number.isSafeInteger(usage.generatorMetadataIndex) &&
+      usage.generatorMetadataIndex >= 0 && usage.generatorMetadataIndex + 1 === active.totalGeneratorMetadataLength) {
+    const latest = steps.findLast(step => step.hasUsage);
+    if (latest && !latest.maxContextTokens && latest.idx === usage.lastStepIndex) {
+      latest.maxContextTokens = usage.maxContextTokens;
+    }
+  }
 
   // The renderer often only holds the final generator record. It is evidence for
   // one request, never for the rest of the turn. Don't walk back to an older timing.

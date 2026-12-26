@@ -15,12 +15,13 @@ export function desktopPetTurnState(id, snapshot, nowMs = Date.now()) {
   const state = snapshot?.turnMetrics?.state;
   if (['queued', 'completed', 'failed', 'interrupted'].includes(state)) return state;
   const q = snapshot?.turnQueue;
-  if (q?.hasApprovalWait) return 'approval';
-  if (!q?.turnTerminal && q?.pendingToolSinceMs > 0 && nowMs - q.pendingToolSinceMs >= PENDING_TOOL_APPROVAL_MS) return 'approval';
+  if (q?.hasApprovalWait || snapshot?.petPhase === 'approval') return 'approval';
+  const pendingToolSinceMs = q?.pendingToolSinceMs || (!q ? snapshot?.petPendingToolSinceMs : null);
+  if (!q?.turnTerminal && pendingToolSinceMs > 0 && nowMs - pendingToolSinceMs >= PENDING_TOOL_APPROVAL_MS) return 'approval';
   if (q?.hasActiveLookupTool) return 'thinking';
   if (q?.hasThinkingPlanner) return 'thinking';
   if (q?.hasStreamingPlanner || snapshot?.petPhase === 'streaming') return 'streaming';
-  if (q?.hasActiveTool) return 'running';
+  if (q?.hasActiveTool || snapshot?.petPhase === 'running') return 'running';
   if (q?.hasPendingPlanner || snapshot?.petPhase === 'thinking') return 'thinking';
   if (!q?.turnTerminal && q?.waitingSinceMs > 0) return 'waiting';
   if (state === 'running') return state;

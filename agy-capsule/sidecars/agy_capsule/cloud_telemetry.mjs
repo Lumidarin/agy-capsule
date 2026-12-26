@@ -1,4 +1,4 @@
-import { summarizeGeneration, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
+import { summarizeGeneration, summarizeTurnSpeed, summarizeTurnQueue, isLookupToolCall, isUserPromptToolCall } from './metrics.mjs';
 import { summarizeTurnMetrics } from './turn_metrics.mjs';
 import { classifyRequestError } from './errors.mjs';
 
@@ -77,16 +77,106 @@ export function readCloudTrajectory(conversationId) {
   }
   if (!slice) return null;
 
+  const parseObj = raw => {
+    if (raw && typeof raw === 'object') return raw;
+    if (typeof raw !== 'string') return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch { return null; }
+  };
+  const findPlanner = step => {
+    if (!step || typeof step !== 'object') return null;
+    if (step.plannerResponse && typeof step.plannerResponse === 'object') return step.plannerResponse;
+    if (step.planner_response && typeof step.planner_response === 'object') return step.planner_response;
+    for (const v of Object.values(step)) {
+      if (v && typeof v === 'object' && (v.case === 'plannerResponse' || v.case === 'planner_response') && v.value && typeof v.value === 'object') {
+        return v.value;
+      }
+    }
+    return null;
+  };
+  const slimTool = (tc, mode) => {
+    const name = typeof tc?.name === 'string' ? tc.name : '';
+    if (!name) return null;
+    const lower = name.toLowerCase();
+    const rawArgs = tc.argumentsJson ?? tc.arguments_json ?? tc.arguments;
+    let args = '';
+    if (mode === 'active') {
+      if (lower === 'invoke_subagent') {
+        const p = parseObj(rawArgs);
+        if (typeof p?.TypeName === 'string' && p.TypeName.length <= 64) args = JSON.stringify({ TypeName: p.TypeName });
+      } else if (lower === 'call_mcp_tool') {
+        const p = parseObj(rawArgs);
+        if (typeof p?.ToolName === 'string' && p.ToolName.length <= 128) args = JSON.stringify({ ToolName: p.ToolName });
+      } else if (lower === 'run_command') {
+        const p = parseObj(rawArgs);
+        const cmd = p?.CommandLine ?? p?.command ?? p?.cmd;
+        if (typeof cmd === 'string' && cmd.length > 0 && cmd.length <= 512) args = JSON.stringify({ CommandLine: cmd });
+      }
+    } else if (mode === 'pending') {
+      if (lower === 'notify_user') {
+        const p = parseObj(rawArgs);
+        if (p?.BlockedOnUser === true) args = '{"BlockedOnUser":true}';
+      } else if (lower === 'write_file' || lower === 'edit_file') {
+        const p = parseObj(rawArgs);
+        if (p?.ArtifactMetadata?.RequestFeedback === true || p?.RequestFeedback === true) {
+          args = '{"RequestFeedback":true}';
+        }
+      }
+    }
+    return args ? { name, args } : { name };
+  };
+
+  let lastRelevantIdx = null;
+  for (let i = slice.stepsInSlice.length - 1; i >= 0; i--) {
+    const s = slice.stepsInSlice[i];
+    const st = toNum(s?.type);
+    const ss = toNum(s?.status);
+    if ((st === 14 && ss === 11) || st === 101 || st === 17) continue;
+    lastRelevantIdx = offset + i;
+    break;
+  }
+
   const steps = slice.stepsInSlice.map((step, i) => {
     const m = step?.metadata || {};
     const u = m.modelUsage || null;
     const retryErrors = Array.isArray(m.retryInfos)
       ? m.retryInfos.map(r => errText(r?.error ?? r))
       : [];
+    const idx = offset + i;
+    const stepType = toNum(step?.type);
+    const status = toNum(step?.status);
+    const activeTool = stepType !== 14 && stepType !== 15 && (status === 1 || status === 2 || status === 8 || status === 9 || status === 11)
+      ? slimTool(m.toolCall || m.tool_call, 'active')
+      : null;
+    let isThinkingOnly = false;
+    let hasPendingToolCalls = false;
+    let pendingTools = null;
+    if (stepType === 15 && (status === 8 || (status === 3 && idx === lastRelevantIdx))) {
+      const pr = findPlanner(step);
+      if (pr) {
+        const rawCalls = Array.isArray(pr.toolCalls) ? pr.toolCalls : (Array.isArray(pr.tool_calls) ? pr.tool_calls : []);
+        if (status === 8) {
+          const reply = [pr.response, pr.modifiedResponse, pr.modified_response]
+            .find(v => typeof v === 'string' && v.trim()) || '';
+          const thinking = typeof pr.thinking === 'string' ? pr.thinking.trim() : '';
+          isThinkingOnly = Boolean(thinking) && !reply && rawCalls.length === 0;
+        } else if (status === 3 && rawCalls.length > 0) {
+          hasPendingToolCalls = true;
+          const mapped = rawCalls.map(tc => slimTool(tc, 'pending')).filter(Boolean);
+          if (mapped.length > 0) pendingTools = mapped;
+        }
+      }
+    }
     return {
-      idx: offset + i,
-      stepType: toNum(step?.type),
-      status: toNum(step?.status),
+      idx,
+      stepType,
+      status,
+      ...(activeTool && { toolName: activeTool.name, ...(activeTool.args && { toolArgs: activeTool.args }) }),
+      ...(isThinkingOnly && { isThinkingOnly: true }),
+      ...(hasPendingToolCalls && { hasPendingToolCalls: true }),
+      ...(pendingTools && { pendingTools }),
       createdAtMs: tsMs(m.createdAt),
       viewableAtMs: tsMs(m.viewableAt),
       finishedGeneratingAtMs: tsMs(m.finishedGeneratingAt),
@@ -161,17 +251,60 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     completedAtMs: timedStep.finishedGeneratingAtMs || timedStep.completedAtMs || 0,
   } : null;
 
-  const requestOnly = () => ({
-    // A verified tail can still show a live planner before usage records arrive.
-    petPhase: steps.at(-1).stepType === 15
-      ? ({ 8: 'streaming', 1: 'thinking', 2: 'thinking' }[steps.at(-1).status] ?? null) : null,
-    requestTimingAvailable,
-    generation: requestTimingAvailable ? requestGeneration : summarizeGeneration(),
-    turnSpeed: timedSpeed,
-    turnQueue: null,
-    turnMetrics: null,
-    requestError: classifyRequestError(raw.lastStepError),
-  });
+  const stepIsLookupTool = step => Boolean(step.isLookupTool) || (
+    step.stepType !== 14 && step.stepType !== 15 && ACTIVE_STATUSES.has(step.status) &&
+    isLookupToolCall(step.toolName, step.toolArgs)
+  );
+  const stepHasPendingTools = step => Boolean(step.hasPendingToolCalls) || (Array.isArray(step.pendingTools) && step.pendingTools.length > 0);
+  const stepHasPromptTool = step => Boolean(step.hasUserPromptTool) || (
+    Array.isArray(step.pendingTools) && step.pendingTools.some(tc => isUserPromptToolCall(tc?.name, tc?.args))
+  );
+
+  const requestOnly = () => {
+    const tailUserIdx = steps.findLastIndex(step => step.stepType === 14 && step.status !== 11);
+    const tailScope = tailUserIdx >= 0 ? steps.slice(tailUserIdx) : steps;
+    const activeSteps = tailScope.filter(step => step.stepType !== 14 && ACTIVE_STATUSES.has(step.status));
+    const activeTools = activeSteps.filter(step => step.stepType !== 15);
+    const streamingPlanners = activeSteps.filter(step => step.stepType === 15 && step.status === 8);
+    const pendingPlanner = activeSteps.findLast(step => step.stepType === 15 && (step.status === 1 || step.status === 2));
+    const lastRelevant = tailScope.findLast(step => !(step.stepType === 14 && step.status === 11) && ![101, 17].includes(step.stepType));
+    const tailEnded = Boolean(lastRelevant && (Array.isArray(raw.executors) ? raw.executors : []).some(ex =>
+      ex.lastStepIndex === lastRelevant.idx && ![0, 7, 12].includes(ex.reason) &&
+      (!ex.executionId || !lastRelevant.executionId || ex.executionId === lastRelevant.executionId)
+    ));
+    let petPhase = null;
+    let petPendingToolSinceMs = null;
+    if (activeSteps.some(step => step.status === 9)) {
+      petPhase = 'approval';
+    } else if (activeTools.length > 0 && activeTools.every(stepIsLookupTool)) {
+      petPhase = 'thinking';
+    } else if (streamingPlanners.length > 0 && streamingPlanners.every(step => Boolean(step.isThinkingOnly))) {
+      petPhase = 'thinking';
+    } else if (streamingPlanners.length > 0) {
+      petPhase = 'streaming';
+    } else if (activeTools.length > 0) {
+      petPhase = 'running';
+    } else if (pendingPlanner) {
+      petPhase = 'thinking';
+    } else if (!tailEnded && lastRelevant?.stepType === 15 && lastRelevant.status === 3) {
+      if (stepHasPromptTool(lastRelevant)) {
+        petPhase = 'approval';
+      } else if (stepHasPendingTools(lastRelevant)) {
+        petPendingToolSinceMs = (lastRelevant.completedAtMs || lastRelevant.finishedGeneratingAtMs) || null;
+      }
+    }
+    return {
+      // A verified tail can still show a live phase before usage records arrive.
+      petPhase,
+      ...(petPendingToolSinceMs ? { petPendingToolSinceMs } : {}),
+      requestTimingAvailable,
+      generation: requestTimingAvailable ? requestGeneration : summarizeGeneration(),
+      turnSpeed: timedSpeed,
+      turnQueue: null,
+      turnMetrics: null,
+      requestError: classifyRequestError(raw.lastStepError),
+    };
+  };
   // A verified tail can expose the latest request, but not the full turn or context breakdown.
   if (raw.totalStepsLength > steps.length) return requestOnly();
 
@@ -201,6 +334,10 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
         idx: step.idx,
         step_type: step.stepType,
         status: step.status,
+        isLookupTool: stepIsLookupTool(step),
+        isThinkingOnly: Boolean(step.isThinkingOnly),
+        hasPendingToolCalls: stepHasPendingTools(step),
+        hasUserPromptTool: stepHasPromptTool(step),
         completedAtMs: completed,
         recordedCompletedAtMs: recordedCompleted,
         createdAtMs: step.createdAtMs || null,

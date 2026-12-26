@@ -6,6 +6,7 @@ import {
   readCloudConversationSnapshot,
   createCloudTelemetryStore,
 } from '../agy-capsule/sidecars/agy_capsule/cloud_telemetry.mjs';
+import { desktopPetTurnState } from '../agy-capsule/sidecars/agy_capsule/desktop_pet.mjs';
 
 const cloudId = 'timed-cloud';
 const modelStep = { type: 15, status: 3, metadata: {
@@ -285,4 +286,172 @@ test('cloud telemetry stays bound to its exact ID and is cleared, evicted or exp
   assert.equal(store.read('c2'), null);
   now += 10_000;
   assert.equal(store.read('c3'), null);
+});
+
+test('cloud snapshots propagate lookup, thinking-only, and approval phase metadata for full and partial slices', () => {
+  // 1. Full turn with active lookup tool (read_file) vs mixed edit tool (write_file with large payload not leaked).
+  const hugeBody = 'x'.repeat(20_000);
+  const lookupRaw = readFixture({
+    totalStepsLength: 3,
+    stepsInSlice: [
+      userStep,
+      modelStep,
+      { type: 21, status: 8, metadata: { createdAt: { seconds: 18 }, toolCall: { name: 'read_file', argumentsJson: JSON.stringify({ Path: '/a.txt', Extra: hugeBody }) } } },
+    ],
+  });
+  assert.equal(lookupRaw.steps[2].toolName, 'read_file');
+  assert.equal(lookupRaw.steps[2].toolArgs, undefined, 'non-command lookup tools omit large argument payloads');
+  const lookupSnap = readCloudConversationSnapshot(lookupRaw);
+  assert.equal(lookupSnap.turnQueue.hasActiveLookupTool, true);
+  assert.equal(desktopPetTurnState(cloudId, lookupSnap), 'thinking');
+
+  const mixedRaw = readFixture({
+    totalStepsLength: 4,
+    stepsInSlice: [
+      userStep,
+      modelStep,
+      { type: 21, status: 8, metadata: { createdAt: { seconds: 18 }, toolCall: { name: 'run_command', argumentsJson: JSON.stringify({ CommandLine: 'rg needle src/' }) } } },
+      { type: 22, status: 8, metadata: { createdAt: { seconds: 18 }, toolCall: { name: 'write_file', argumentsJson: JSON.stringify({ Path: '/a.txt', Content: hugeBody }) } } },
+    ],
+  });
+  assert.equal(mixedRaw.steps[3].toolArgs, undefined, 'write_file content is never copied into cloud telemetry');
+  const mixedSnap = readCloudConversationSnapshot(mixedRaw);
+  assert.equal(mixedSnap.turnQueue.hasActiveLookupTool, false);
+  assert.equal(mixedSnap.turnQueue.hasActiveTool, true);
+  assert.equal(desktopPetTurnState(cloudId, mixedSnap), 'running');
+
+  // 2. Streaming planner with protobuf-es oneof thinking-only vs visible reply.
+  const thinkingRaw = readFixture({
+    totalStepsLength: 3,
+    stepsInSlice: [
+      userStep,
+      modelStep,
+      {
+        type: 15, status: 8,
+        metadata: { createdAt: { seconds: 18 } },
+        step: { case: 'plannerResponse', value: { thinking: 'analyzing...', response: '' } },
+      },
+    ],
+  });
+  assert.equal(thinkingRaw.steps[2].isThinkingOnly, true);
+  const thinkingSnap = readCloudConversationSnapshot(thinkingRaw);
+  assert.equal(thinkingSnap.turnQueue.hasThinkingPlanner, true);
+  assert.equal(desktopPetTurnState(cloudId, thinkingSnap), 'thinking');
+
+  const replyingRaw = readFixture({
+    totalStepsLength: 3,
+    stepsInSlice: [
+      userStep,
+      modelStep,
+      {
+        type: 15, status: 8,
+        metadata: { createdAt: { seconds: 18 } },
+        step: { case: 'plannerResponse', value: { thinking: 'done', response: 'Here is the fix' } },
+      },
+    ],
+  });
+  const replyingSnap = readCloudConversationSnapshot(replyingRaw);
+  assert.equal(replyingSnap.turnQueue.hasThinkingPlanner, false);
+  assert.equal(desktopPetTurnState(cloudId, replyingSnap), 'streaming');
+
+  // 3. Buffered prompt tool (write_file with ArtifactMetadata.RequestFeedback) fires approval immediately without leaking file content.
+  const feedbackRaw = readFixture({
+    totalStepsLength: 2,
+    stepsInSlice: [
+      userStep,
+      {
+        ...modelStep,
+        plannerResponse: {
+          toolCalls: [{
+            name: 'write_file',
+            argumentsJson: JSON.stringify({ Path: '/plan.md', Content: hugeBody, ArtifactMetadata: { RequestFeedback: true } }),
+          }],
+        },
+      },
+    ],
+  });
+  assert.equal(JSON.stringify(feedbackRaw).includes(hugeBody.slice(0, 64)), false, 'file content must not be serialized in pendingTools');
+  const feedbackSnap = readCloudConversationSnapshot(feedbackRaw);
+  assert.equal(feedbackSnap.turnQueue.hasApprovalWait, true);
+  assert.equal(desktopPetTurnState(cloudId, feedbackSnap, 17_100), 'approval');
+
+  // 4. Buffered non-prompt tool (run_command) promotes to approval after 2.5s stall, and clears once terminated.
+  const pendingCmdRaw = readFixture({
+    totalStepsLength: 2,
+    stepsInSlice: [
+      userStep,
+      {
+        ...modelStep,
+        step: { case: 'plannerResponse', value: { toolCalls: [{ name: 'run_command', argumentsJson: '{"CommandLine":"npm test"}' }] } },
+      },
+    ],
+  });
+  const pendingCmdSnap = readCloudConversationSnapshot(pendingCmdRaw);
+  assert.equal(pendingCmdSnap.turnQueue.hasApprovalWait, false);
+  assert.equal(pendingCmdSnap.turnQueue.pendingToolSinceMs, 17_000);
+  assert.notEqual(desktopPetTurnState(cloudId, pendingCmdSnap, 18_500), 'approval');
+  assert.equal(desktopPetTurnState(cloudId, pendingCmdSnap, 19_500), 'approval');
+  const endedCmdSnap = readCloudConversationSnapshot({
+    ...pendingCmdRaw,
+    executors: [{ reason: 4, lastStepIndex: 1, executionId: 'request' }],
+  });
+  assert.equal(desktopPetTurnState(cloudId, endedCmdSnap, 25_000), 'completed');
+
+  // 5. Partial tail / pre-usage requestOnly() path handles status=9, lookup, thinking-only, and buffered prompt/tool waits.
+  const partialThinking = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -1 },
+    stepsInSlice: [{ type: 15, status: 8, step: { case: 'plannerResponse', value: { thinking: 'checking...' } } }],
+  }));
+  assert.equal(partialThinking.turnQueue, null);
+  assert.equal(partialThinking.petPhase, 'thinking');
+  assert.equal(desktopPetTurnState(cloudId, partialThinking), 'thinking');
+
+  const partialLookup = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -1 },
+    stepsInSlice: [{ type: 21, status: 8, metadata: { toolCall: { name: 'grep_search' } } }],
+  }));
+  assert.equal(partialLookup.petPhase, 'thinking');
+  assert.equal(desktopPetTurnState(cloudId, partialLookup), 'thinking');
+
+  const partialWaiting = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -1 },
+    stepsInSlice: [{ type: 21, status: 9, metadata: { toolCall: { name: 'run_command' } } }],
+  }));
+  assert.equal(partialWaiting.petPhase, 'approval');
+  assert.equal(desktopPetTurnState(cloudId, partialWaiting), 'approval');
+
+  const partialAsk = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -1 },
+    stepsInSlice: [{
+      type: 15, status: 3, metadata: { completedAt: { seconds: 50 } },
+      step: { case: 'plannerResponse', value: { toolCalls: [{ name: 'ask_question', argumentsJson: '{}' }] } },
+    }],
+  }));
+  assert.equal(partialAsk.petPhase, 'approval');
+  assert.equal(desktopPetTurnState(cloudId, partialAsk, 50_100), 'approval');
+
+  const partialPendingCmd = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 10,
+    stepsSlice: { startIndex: -1 },
+    stepsInSlice: [{
+      type: 15, status: 3, metadata: { completedAt: { seconds: 50 } },
+      step: { case: 'plannerResponse', value: { toolCalls: [{ name: 'run_command', argumentsJson: '{"CommandLine":"npm test"}' }] } },
+    }],
+  }));
+  assert.equal(partialPendingCmd.petPhase, null);
+  assert.equal(partialPendingCmd.petPendingToolSinceMs, 50_000);
+  assert.notEqual(desktopPetTurnState(cloudId, partialPendingCmd, 51_000), 'approval');
+  assert.equal(desktopPetTurnState(cloudId, partialPendingCmd, 52_500), 'approval');
+
+  // 6. Graceful fallback when cloud step carries no toolCall or plannerResponse payload.
+  const minimalCloud = readCloudConversationSnapshot(readFixture({
+    totalStepsLength: 3,
+    stepsInSlice: [userStep, modelStep, { type: 21, status: 8, metadata: { createdAt: { seconds: 18 } } }],
+  }));
+  assert.equal(minimalCloud.turnQueue.hasActiveLookupTool, false);
+  assert.equal(desktopPetTurnState(cloudId, minimalCloud), 'running');
 });

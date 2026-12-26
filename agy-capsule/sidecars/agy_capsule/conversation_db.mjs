@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { summarizeGeneration, summarizeConversationSpeed, summarizeSubagentTurnSpeed, summarizeTurnSpeed, summarizeTurnQueue } from './metrics.mjs';
+import { summarizeGeneration, summarizeConversationSpeed, summarizeSubagentTurnSpeed, summarizeTurnSpeed, summarizeTurnQueue, isLookupToolCall, isUserPromptToolCall } from './metrics.mjs';
 import { classifyRequestError } from './errors.mjs';
 import { summarizeSubagentExecution, summarizeSubagentTurnMetrics, summarizeTurnMetrics } from './turn_metrics.mjs';
 
@@ -192,56 +192,7 @@ function visibleLocalRequestError(request, steps) {
   return resumed ? classifyRequestError() : error;
 }
 
-const LOOKUP_TOOLS = new Set([
-  'read_file', 'view_file', 'view_file_outline', 'view_code_item',
-  'grep_search', 'find_by_name', 'list_dir',
-  'search_web', 'read_url_content', 'search_marketplace',
-  'read_resource', 'list_resources', 'list_plugin_accounts',
-]);
-
-export function isLookupToolCall(name, argsText = '') {
-  const n = String(name || '').toLowerCase();
-  if (!n) return false;
-  if (LOOKUP_TOOLS.has(n)) return true;
-  if (/(^|_)(read|view|grep|find|search|list|fetch|query|lookup)($|_)/.test(n)) return true;
-  if (n === 'invoke_subagent') {
-    try {
-      const parsed = JSON.parse(argsText);
-      return /^(research|browser)$/i.test(String(parsed?.TypeName || ''));
-    } catch { return false; }
-  }
-  if (n === 'call_mcp_tool') {
-    try {
-      const parsed = JSON.parse(argsText);
-      return /^(read_text|query|snapshot|fetch|navigate|search|list_databases|reference)$/i.test(String(parsed?.ToolName || ''));
-    } catch { return false; }
-  }
-  if (n === 'run_command') {
-    let cmd = '';
-    try {
-      const parsed = JSON.parse(argsText);
-      cmd = String(parsed?.CommandLine ?? parsed?.command ?? parsed?.cmd ?? '');
-    } catch { return false; }
-    if (!cmd || /[;&|><`\r\n]|\$?\(/.test(cmd)) return false;
-    return /^\s*(rg|fd|grep|findstr|dir|ls|cat|type|head|tail|Get-Content|Get-ChildItem|Select-String|where\.exe|git\s+(status|log|diff|show|branch))\b/i.test(cmd);
-  }
-  return false;
-}
-
-export function isUserPromptToolCall(name, argsText = '') {
-  const n = String(name || '').toLowerCase();
-  if (!n) return false;
-  if (n === 'ask_question') return true;
-  if (n === 'notify_user' || n === 'write_file' || n === 'edit_file') {
-    try {
-      const parsed = JSON.parse(argsText);
-      if (!parsed || typeof parsed !== 'object') return false;
-      if (n === 'notify_user') return parsed.BlockedOnUser === true;
-      return parsed.ArtifactMetadata?.RequestFeedback === true || parsed.RequestFeedback === true;
-    } catch { return false; }
-  }
-  return false;
-}
+export { isLookupToolCall, isUserPromptToolCall };
 
 export function readConversationSnapshot(dbPath, includeTurnMetrics = true) {
   const db = new DatabaseSync(dbPath, { readOnly: true });

@@ -276,7 +276,8 @@ test('Windows desktop pet enables Per-Monitor DPI awareness before WPF and decou
     $dpiIdx = $src.IndexOf('[AgyPetDpi]::Enable()')
     $wpfIdx = $src.IndexOf('PresentationFramework')
     # Extract XAML template and verify it loads in WPF and no DropShadowEffect wraps text or buttons.
-    $m = [regex]::Match($src, "(?s)\\$xamlTemplate = @'\\r?\\n(.*?)\\r?\\n'@")
+    $m = [regex]::Match($src, '(?s)\\$xamlTemplate = @''\\r?\\n(.*?)\\r?\\n''@')
+    if (-not $m.Success) { throw 'Failed to locate $xamlTemplate in desktop_pet.ps1' }
     $xamlText = $m.Groups[1].Value
     foreach ($k in @('SURFACE','TEXT','SUB','PLACEHOLDER','LINE','HOVER','FIELD','SEND_BG','SEND_DISABLED','SEND_FG','MENU_BG')) {
       $xamlText = $xamlText.Replace('@@' + $k + '@@', '#FFFFFF')

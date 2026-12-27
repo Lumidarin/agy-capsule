@@ -57,7 +57,8 @@ export const petSignature = view => createHash('sha256').update(JSON.stringify(v
 
 export const INPUT_PET_CSS = `
 :host{all:initial;position:absolute;z-index:30;display:block;pointer-events:none}
-.pet{position:relative;width:100%;pointer-events:auto;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
+.pet{position:relative;width:100%;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-tap-highlight-color:transparent}
+:host([data-dragging]) .pet{cursor:grabbing}
 .pet svg{display:block;width:100%;height:auto;overflow:visible;image-rendering:pixelated}
 .pet.dark svg{filter:drop-shadow(0 0 1px rgba(255,255,255,.55))}
 .pet img{display:block;width:100%;height:auto;object-fit:contain}
@@ -181,9 +182,11 @@ export function createInputPetRuntime(cssText, spriteSvg) {
   let view = null, sig = '', images = {};
   let host = null, container = null, restorePosition = null, resize = null, rendered = '';
   let lastRunning = new Map(), doneUntil = 0, pokeTimer = 0, currentBox = null, currentState = 'idle';
+  let drag = null, suppressClick = false, pending = null, revision = 0;
   const SLEEP_AFTER_MS = 10 * 60_000;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const remove = () => {
+    cleanupDrag(); suppressClick = false;
     resize?.disconnect();
     resize = null;
     host?.remove();
@@ -220,7 +223,7 @@ export function createInputPetRuntime(cssText, spriteSvg) {
     return 'idle';
   };
   const place = () => {
-    if (!host || !currentBox?.isConnected) return;
+    if (!host || !currentBox?.isConnected || drag?.moving) return;
     const area = container.getBoundingClientRect(), box = currentBox.getBoundingClientRect();
     const gap = 8;
     const side = view.preferSide && area.right - box.right >= view.size + 2 * gap;
@@ -231,6 +234,69 @@ export function createInputPetRuntime(cssText, spriteSvg) {
     host.style.top = Math.round((side ? box.bottom : box.top) - area.top + container.scrollTop) + 'px';
     // Use the actual picture height, including portrait and square custom images.
     host.style.transform = 'translateY(-' + (side ? 100 : 100 * view.sprite.edge / view.sprite.height) + '%)';
+  };
+  const startDrag = event => {
+    suppressClick = false;
+    if (!event.isPrimary || event.button !== 0 || drag || !currentBox) return;
+    const rect = host.getBoundingClientRect();
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, box: currentBox, moving: false };
+    // Listen from the start without capturing a normal click.
+    window.addEventListener('pointermove', moveDrag, true);
+    window.addEventListener('pointerup', finishDrag, true);
+    window.addEventListener('pointercancel', finishDrag, true);
+    window.addEventListener('blur', cancelDrag);
+  };
+  const moveDrag = event => {
+    if (!drag || event.pointerId !== drag.id || !host?.isConnected) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moving && Math.hypot(dx, dy) < 5) return;
+    if (!drag.moving) {
+      drag.moving = true; suppressClick = true;
+      try { host.setPointerCapture(event.pointerId); } catch { cleanupDrag(); place(); return; }
+      host.style.transform = 'none';
+      host.setAttribute('data-dragging', '');
+    }
+    event.preventDefault(); event.stopImmediatePropagation();
+    const area = container.getBoundingClientRect();
+    host.style.left = Math.round(drag.left + dx - area.left + container.scrollLeft) + 'px';
+    host.style.top = Math.round(drag.top + dy - area.top + container.scrollTop) + 'px';
+
+  };
+  const cleanupDrag = () => {
+    window.removeEventListener('pointermove', moveDrag, true);
+    window.removeEventListener('pointerup', finishDrag, true);
+    window.removeEventListener('pointercancel', finishDrag, true);
+    window.removeEventListener('blur', cancelDrag);
+    drag = null;
+  };
+  const cancelDrag = () => {
+    const d = drag;
+    cleanupDrag();
+    if (!d || !host) return;
+    if (d.moving) {
+      host.removeAttribute('data-dragging');
+      if (host.hasPointerCapture(d.id)) host.releasePointerCapture(d.id);
+    }
+    place();
+  };
+  const finishDrag = event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const d = drag;
+    cleanupDrag();
+    if (!d.moving) return;
+    event.stopImmediatePropagation();
+    if (event.cancelable) event.preventDefault();
+    host.removeAttribute('data-dragging');
+    if (host.hasPointerCapture(event.pointerId)) host.releasePointerCapture(event.pointerId);
+    if (event.type === 'pointerup' && d.box === currentBox && currentBox?.isConnected) {
+      const box = currentBox.getBoundingClientRect(), size = Math.min(view.size, box.width);
+      const range = box.width - size;
+      const left = d.left + event.clientX - d.x;
+      const position = range > 0 ? Math.round(Math.min(1, Math.max(0, (left - box.left) / range)) * 100) : view.position;
+      view = { ...view, position, preferSide: false };
+      pending = { rev: ++revision, patch: { inputPetPosition: position, inputPetPreferSide: false } };
+    }
+    place();
   };
   const pictureFor = state => view.kind === 'sprite' ? '' : (images[state] || images.idle || '');
   const markup = (state, dark) => {
@@ -276,6 +342,11 @@ export function createInputPetRuntime(cssText, spriteSvg) {
       host.setAttribute('data-agy-input-pet', '');
       host.attachShadow({ mode: 'open' });
       // A poke makes it hop and float a heart; it has no other effect.
+      host.shadowRoot.addEventListener('pointerdown', startDrag);
+      host.addEventListener('click', event => {
+        if (!suppressClick) return;
+        suppressClick = false; event.preventDefault(); event.stopImmediatePropagation();
+      }, true);
       host.shadowRoot.addEventListener('click', () => {
         const pet = host?.shadowRoot.querySelector('.pet');
         if (!pet) return;
@@ -292,6 +363,7 @@ export function createInputPetRuntime(cssText, spriteSvg) {
       resize.observe(container);
     }
     if (currentBox !== box) {
+      if (drag) cancelDrag();
       if (currentBox) resize?.unobserve(currentBox);
       currentBox = box;
       resize?.observe(box);
@@ -320,6 +392,8 @@ export function createInputPetRuntime(cssText, spriteSvg) {
     sync,
     apply(next, nextImages, nextSig) {
       view = next && typeof next === 'object' ? next : null;
+      if (view && pending) view = { ...view, position: pending.patch.inputPetPosition, preferSide: false };
+      if (!view) pending = null;
       images = {};
       for (const [state, url] of Object.entries(nextImages || {})) if (typeof url === 'string' && url.startsWith('data:image/')) images[state] = url;
       sig = view ? String(nextSig || '') : '';
@@ -327,7 +401,8 @@ export function createInputPetRuntime(cssText, spriteSvg) {
       if (!view) remove();
       return true;
     },
-    state() { return { sig, mood: currentState }; },
+    state() { return { sig, mood: currentState, pending }; },
+    ack(rev) { if (pending?.rev === rev) pending = null; },
     dispose() { view = null; clearTimeout(pokeTimer); remove(); },
   };
 }

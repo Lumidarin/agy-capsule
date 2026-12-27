@@ -1014,6 +1014,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
     },
     onManualQuotaRefresh: () => quotaScheduler.requestManualRefresh(),
     onEffortSettingsPatch: patch => settingsStore.update(patch),
+    onInputPetSettingsPatch: patch => settingsStore.update(patch),
     onBubbleColorPatch: patches => bubbleColorStore.applyPatches(patches),
     ...composerFeatures,
     readUsageData,

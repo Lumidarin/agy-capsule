@@ -133,6 +133,11 @@ test('CDP installs code once, skips unchanged payloads, updates on navigation, a
     inspectFails = true;
     for (let i = 0; i < 3; i++) { await injector.tick(); assert.equal(injector.status(), 'ok', 'data failures are not F4'); }
     inspectFails = false;
+    const remote = 'rc~ssh-host-a~' + existing;
+    path = '/c/' + remote; await injector.tick();
+    assert.deepEqual(mainReads.at(-1), [remote, true], 'legacy route fallback keeps the composite renderer key');
+    path = '/c/' + existing; await injector.tick();
+    assert.deepEqual(mainReads.at(-1), [existing, true], 'local identity is not aliased to the remote key');
     fixture.env.ANTIGRAVITY_CSRF_TOKEN = 'different-session'; now += 5000;
     const readsBefore = inspections; await injector.tick();
     assert.equal(injector.status(), 'unverified'); assert.equal(inspections, readsBefore);

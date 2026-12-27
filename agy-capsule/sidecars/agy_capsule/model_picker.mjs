@@ -226,7 +226,7 @@ export function readPickerState(trigger) {
   };
 }
 
-export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooterLeft, settingsLabels = labels) {
+export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooterLeft, settingsLabels = labels, acceptState = null) {
   const enabled = typeof prefsOrEnabled === 'boolean' ? prefsOrEnabled : prefsOrEnabled?.modelEffortPicker === true;
   const hideTags = typeof prefsOrEnabled === 'object' ? prefsOrEnabled?.hideModelTags === true : false;
   const hideDefaultEffort = typeof prefsOrEnabled === 'object' ? prefsOrEnabled?.hideDefaultEffort === true : false;
@@ -241,6 +241,7 @@ export function syncModelPicker(root, footer, prefsOrEnabled, labels, findFooter
   const read = () => {
     let next;
     try { next = readPickerState(trigger); } catch { return null; }
+    if (next && acceptState && !acceptState(next)) return null;
     if (next) {
       try { next.agents = readAgentState(trigger); } catch { next.agents = null; }
     }

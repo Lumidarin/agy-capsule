@@ -293,14 +293,16 @@ await test('Shared window uses its exact remote composer when the page tree only
   const browser = await chromium.launch(launch);
   try {
     const page = await browser.newPage();
-    const local = '11111111-1111-1111-1111-111111111111', remote = '22222222-2222-2222-2222-222222222222';
+    const local = '11111111-1111-1111-1111-111111111111', remote = 'rc~ssh-host-a~' + local;
+    await page.route('http://agy.test/**', route => route.fulfill({ body: '', contentType: 'text/html' }));
+    await page.goto('http://agy.test/');
     await page.setContent(`<main id="root" data-testid="conversation-view" data-cascade-id="${local}"><div class="agy-composer-footer"><div><button>Model</button></div></div></main>`);
     await page.evaluate(buildRuntimeBundle(owner).code);
     const context = page.locator('[data-k="pillCtx"]');
     const data = snapshot();
     await apply(page, data);
     assert.equal(await context.innerText(), '50%');
-    await page.evaluate(remote => {
+    await page.evaluate(({local, remote}) => {
       const main = document.querySelector('main');
       main.dataset.cascadeId = remote;
       const step = {type: 15, status: 3, metadata: {modelUsage: {inputTokens: 1200, cacheReadTokens: 8800}}};
@@ -311,18 +313,37 @@ await test('Shared window uses its exact remote composer when the page tree only
         contextWindowUsage: {lastStepIndex: 1, generatorMetadataIndex: 0, maxContextTokens: 50000, estimatedTokensUsed: 10240}};
       const provider = {getState: () => state};
       main.querySelector('.agy-composer-footer > div').__reactFiber$fixture = {
-        memoizedProps: {value: {getAgentStates: () => new Map([[remote, {provider}]])}},
+        memoizedProps: {value: {getAgentStates: () => new Map([[remote, {provider}],
+          [local, {provider: {getState: () => ({...state, conversationId: local, trajectorySlice: {
+            ...full, conversationId: local, stepsInSlice: [full.stepsInSlice[0], { ...step, metadata: {
+              modelUsage: { inputTokens: 25000 }, modelInfo: { maxTokens: 50000 },
+            } }],
+          }})}}]])}},
       };
-    }, remote);
+    }, { local, remote });
     const read = () => page.evaluate(({owner, remote}) =>
       __agyCapsuleDeck.readCloudTelemetry(owner, location.pathname, remote), {owner, remote});
     const sample = readCloudConversationSnapshot(await read());
     assert.equal(sample.cachedIn, 8800);
     await apply(page, { ...sample, prefs: data.prefs });
     assert.equal(await context.innerText(), '20%');
+    assert.equal(await page.evaluate(({owner, local}) => __agyCapsuleDeck.readCloudTelemetry(owner, location.pathname, local), {owner, local}), false);
+    // The same full key must also work while only the primary route identifies it.
+    await page.evaluate(remote => {
+      history.replaceState(null, '', '/c/' + remote);
+      document.querySelector('main').removeAttribute('data-cascade-id');
+    }, remote);
+    const routeSample = readCloudConversationSnapshot(await read());
+    assert.equal(routeSample.contextTokens, 10000);
+    await apply(page, { ...routeSample, prefs: data.prefs });
+    assert.equal(await context.innerText(), '20%');
+    // A valid DOM key takes precedence over a stale remote route.
     await page.locator('main').evaluate((el, id) => { el.dataset.cascadeId = id; }, local);
     assert.equal(await read(), false);
-    await apply(page, data);
+    const localSample = readCloudConversationSnapshot(await page.evaluate(({owner, local}) =>
+      __agyCapsuleDeck.readCloudTelemetry(owner, location.pathname, local), {owner, local}));
+    assert.equal(localSample.contextTokens, 25000);
+    await apply(page, { ...localSample, prefs: data.prefs });
     assert.equal(await context.innerText(), '50%');
   } finally {
     await browser.close();
@@ -481,6 +502,84 @@ await test('Side chat capsules are opt-in, sit in the native footer, and turn of
   await page.getByTestId('conversation-view').evaluate(el => { el.hidden = true; });
   assert.deepEqual((await state({ sideChat: false })).sideIds, [], 'turning the switch off does not depend on main composer data');
   assert.equal(await sideHost.count(), 0);
+});
+
+await test('Side-question effort picker uses only its own conversation and restores native fallback', async t => {
+  const browser = await chromium.launch(launch);
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 600 } });
+  const mainId = '11111111-1111-1111-1111-111111111111';
+  const sideId = '44444444-4444-4444-4444-444444444444';
+  const draftId = 'side_question__draft-owner-fixture';
+  const footer = '<div data-testid="agent-input-box"><div class="agy-composer-footer" style="display:flex;width:100%"><div style="display:flex;flex:1;min-width:0"><div style="min-width:0"><button data-testid="model-selector-trigger">Native</button></div></div><div style="width:100px;flex:none">Send</div></div></div>';
+  await page.route('http://agy.test/**', route => route.fulfill({ body: '', contentType: 'text/html' }));
+  await page.goto('http://agy.test/c/' + mainId);
+  await page.setContent(`<div style="display:flex">
+    <main data-testid="conversation-view" data-cascade-id="${mainId}" style="width:680px">${footer}</main>
+    <aside style="width:376px;flex:none">
+      <div data-testid="side-question-tab-conversation" style="height:120px">side</div>
+      <div data-testid="side-question-tab-composer" data-side-panel-composer>${footer}</div>
+    </aside>
+  </div>`);
+  const main = page.getByTestId('conversation-view');
+  const side = page.getByTestId('side-question-tab-composer');
+  await page.evaluate(([mainId, draftId]) => {
+    window.calls = [];
+    for (const [element, id] of [[document.querySelector('main'), mainId], [document.querySelector('aside'), draftId]]) {
+      const modelOptions = ['Argon (Low)', 'Argon (High)'].map((label, value) => ({ label, value }));
+      const selector = { modelOptions, selectedModel: modelOptions[0], setSelectedModel(option) {
+        window.calls.push({ id: element.querySelector('button').__reactFiber$fixture.return.memoizedProps.conversationId, label: option.label });
+        this.selectedModel = option;
+      } };
+      element.querySelector('button').__reactFiber$fixture = { memoizedProps: { value: selector }, return: {
+        memoizedProps: { conversationId: id, placement: 'top-start' },
+      } };
+    }
+  }, [mainId, draftId]);
+  await page.evaluate(buildRuntimeBundle(owner).code);
+  const data = snapshot();
+  Object.assign(data.prefs, { modelEffortPicker: true, showEffortBar: true, showQuotaCapsule: true, showUsageCapsule: true });
+  const applySide = () => page.evaluate(([data, owner, id]) => globalThis.__agyCapsuleDeck.applySubagent({ ...data, subagent: { model: '', side: true } }, location.pathname, owner, id), [data, owner, sideId]);
+  const picker = scope => scope.locator('[data-el="modelPicker"]');
+  const trigger = side.getByTestId('model-selector-trigger');
+  await apply(page, data);
+  await page.evaluate(owner => globalThis.__agyCapsuleDeck.readState(owner, { sideChat: true }), owner);
+  await apply(page, data);
+  assert.equal(await picker(side).count(), 1, 'draft without cascade ID has its own picker');
+  assert.equal(await trigger.getAttribute('data-deck-model-bubble'), 'hidden');
+  await trigger.evaluate((el, sideId) => {
+    el.__reactFiber$fixture.return.memoizedProps.conversationId = sideId;
+    el.closest('[data-testid="side-question-tab-composer"]').previousElementSibling.setAttribute('data-cascade-id', sideId);
+  }, sideId);
+  await applySide();
+  assert.equal(await picker(main).count(), 1);
+  assert.equal(await picker(side).count(), 1);
+  assert.equal(await trigger.getAttribute('data-deck-model-bubble'), 'hidden');
+  assert.equal(await picker(side).isVisible(), true, '376px side still has interactive picker after send');
+  await picker(side).click();
+  const slider = side.getByRole('slider');
+  await slider.press('End');
+  assert.deepEqual(await page.evaluate(() => window.calls), [{ id: sideId, label: 'Argon (High)' }]);
+  assert.match(await picker(main).textContent(), /Low/);
+  // Constrain only the side panel. On overflow the native trigger must remain
+  // accessible, then the enhanced picker should recover when width returns.
+  await side.evaluate(el => {
+    el.parentElement.style.width = '50px';
+    el.parentElement.style.flexShrink = '0';
+    el.querySelector('[data-agy-capsule-subagent]').shadowRoot.getElementById('deck-metrics-strip')._adjustLayout();
+  });
+  assert.equal(await trigger.getAttribute('data-deck-model-bubble'), null);
+  assert.equal(await trigger.isVisible(), true);
+  await side.evaluate(el => {
+    el.parentElement.style.width = '680px';
+    el.querySelector('[data-agy-capsule-subagent]').shadowRoot.getElementById('deck-metrics-strip')._adjustLayout();
+  });
+  assert.equal(await trigger.getAttribute('data-deck-model-bubble'), 'hidden');
+  assert.equal(await picker(side).isVisible(), true);
+  await trigger.evaluate(el => el.__reactFiber$fixture.return.memoizedProps.conversationId = '11111111-1111-1111-1111-111111111111');
+  await applySide();
+  assert.equal(await picker(side).count(), 0, 'never use a provider owned by another conversation');
+  assert.equal(await trigger.getAttribute('data-deck-model-bubble'), null);
 });
 
 await test('Child capsules follow the transcript in side and main views without borrowing the parent', async t => {
@@ -1421,6 +1520,7 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
           <section data-testid="agent-input-box" style="height:90px">
             <div class="agy-composer-footer" style="display:flex"><div style="display:flex;flex:1">+</div><div>Send</div></div>
           </section>
+          <button id="confirm" style="position:absolute;left:50%;bottom:100%;width:60px;height:38px">Confirm</button>
           <button hidden id="slash" style="position:absolute;bottom:100%;left:0;width:100%;height:48px;text-align:left">/</button>
         </div>
       </div></main>`);
@@ -1443,6 +1543,7 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     const bounds = await box.boundingBox();
     await box.evaluate(el => {
       window.petDrags = { starts: 0, drops: 0 };
+      window.confirms = 0; document.querySelector("#confirm").onclick = () => window.confirms++;
       document.addEventListener('dragstart', () => window.petDrags.starts++, true);
       el.addEventListener('dragover', event => event.preventDefault());
       el.addEventListener('drop', event => { event.preventDefault(); window.petDrags.drops++; });
@@ -1461,6 +1562,34 @@ await test('Input pet stays above the chat fade and slash menu and adapts to nar
     }
     await image.evaluate(img => img.decode());
     await dragPetToComposer();
+    assert.equal((await pet.boundingBox()).x, bounds.x, 'clamp left after dragging into composer');
+    assert.equal(await pet.locator('.pet').evaluate(el => el.classList.contains('poke')), false);
+    const dragTo = async (x, y) => {
+      const rect = await pet.boundingBox();
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, y, { steps: 8 });
+      await page.mouse.up();
+      assert.equal(await pet.locator('.pet').evaluate(el => el.classList.contains('poke')), false);
+    };
+    await dragTo(bounds.x + bounds.width / 2, bounds.y - 20);
+    assert.equal((await pet.boundingBox()).x, bounds.x + 120);
+    assert.equal(await page.evaluate(() => window.confirms), 0, 'drag release over confirm does not click it');
+    await dragTo(bounds.x + bounds.width + 50, bounds.y + 40);
+    assert.equal((await pet.boundingBox()).x, bounds.x + 240);
+    const petState = () => page.evaluate(owner => __agyCapsuleDeck.readState(owner).pet, owner);
+    const last = await petState();
+    const beforeCancel = await pet.boundingBox();
+    await page.mouse.move(beforeCancel.x + 90, beforeCancel.y + 90);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + 10, bounds.y + 30, { steps: 5 });
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.mouse.up();
+    assert.equal((await pet.boundingBox()).x, beforeCancel.x, 'cancel restores snapped location');
+    assert.deepEqual((await petState()).pending, last.pending);
+    assert.deepEqual(last.pending.patch, { inputPetPosition: 100, inputPetPreferSide: false });
+    assert.ok(await page.evaluate(({ owner, rev }) => __agyCapsuleDeck.ackInputPetSync(owner, rev), { owner, rev: last.pending.rev }));
+    assert.equal((await petState()).pending, null);
     const x = bounds.x + bounds.width - 90, y = bounds.y - 24;
     assert.ok(await pet.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, [x, y]));
     await page.locator('#slash').evaluate(el => { el.hidden = false; });

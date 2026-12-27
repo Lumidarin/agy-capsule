@@ -91,9 +91,18 @@ function findFooterLeft(targetFooter = null) {
   return (entries.find(item => item.primary) || entries[0])?.footer ?? null;
 }
 
+function composerConversationId(value) {
+  // Renderer keys are not necessarily local DB basenames. Keep the whole
+  // remote identity, including the host component, for provider lookup.
+  return typeof value === 'string' && /^(?:rc~[^~/?#\s]+~)?[0-9a-f-]{36}$/i.test(value) ? value : '';
+}
+
 function conversationIdOf(el) {
-  const id = el?.getAttribute('data-cascade-id');
-  return /^[0-9a-f-]{36}$/i.test(id || '') ? id : '';
+  return composerConversationId(el?.getAttribute('data-cascade-id'));
+}
+
+function conversationIdFromPath(path) {
+  return composerConversationId(path?.match(/\/c\/([^/]+)(?:\/|$)/i)?.[1]);
 }
 
 // A split view can have a different checkout in every pane. Read only the
@@ -246,11 +255,11 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   if (host.getAttribute('translate') !== 'no') host.setAttribute('translate', 'no');
 
   // Upgrade or initialize DOM structure in-place
-  if (root.getAttribute('data-deck-ver') !== '157') {
+  if (root.getAttribute('data-deck-ver') !== '159') {
     release(root);
     root._pinnedGroup = null;
     root.removeAttribute('data-pinned');
-    root.setAttribute('data-deck-ver', '157');
+    root.setAttribute('data-deck-ver', '159');
     root._speedActivity = null;
     root._motionPrev = null;
     root.style.cssText = [
@@ -674,6 +683,9 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
           display: none;
         }
         #deck-metrics-strip.dk-hide-all {
+          display: none !important;
+        }
+        #deck-metrics-strip.dk-side-model-only > :not([data-el="modelPicker"]):not(.dk-model-options) {
           display: none !important;
         }
         #deck-metrics-strip .dk-q-pair {
@@ -1925,6 +1937,30 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     const modelName = d.subagent?.model || '';
     model.hidden = !modelName;
     if (model.textContent !== modelName) model.textContent = modelName;
+    if (sideAnchor) {
+      const ownFooter = target => childAnchor.isConnected &&
+        childAnchor.querySelector('.agy-composer-footer > div:first-child') === target ? target : null;
+      const ownState = state => {
+        const transcript = childAnchor.previousElementSibling;
+        if (!transcript?.matches('[data-testid="side-question-tab-conversation"]')) return false;
+        const id = conversationIdOf(transcript);
+        if (id) return id === state.conversationId;
+        // Before the first question, the host has a local draft owner but no
+        // transcript ID. Never bind this control to a main conversation.
+        if (!state.conversationId || state.conversationId === '__new__') return false;
+        return !findMainFooters().some(entry => {
+          const main = entry.footer.querySelector('button[data-testid="model-selector-trigger"]');
+          try { return readPickerState(main)?.conversationId === state.conversationId; }
+          catch { return false; }
+        });
+      };
+      if (sideFooter) {
+        effortEffects().applySidecarPrefs(d.prefs, window);
+        syncModelPicker(root, sideFooter, d.prefs, labels, ownFooter,
+          presentation.dictionaries[d.prefs?.settingsLanguage] || labels, ownState);
+      } else root._modelPicker?.dispose();
+      if (root._modelPicker) model.hidden = true;
+    }
     model.title = labels.childRequestModel + ': ' + modelName;
     childContext = contextPill.parentElement;
     childContext.hidden = !showSessionCapsule || (!d.hasContext && !childTurnOnly);
@@ -1972,7 +2008,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       }
     }
   }
-  if (childAnchor) host.hidden = !alerts.visible && childContext.hidden && !showPillSpeed && root.querySelector('[data-el="childModel"]').hidden
+  if (childAnchor) host.hidden = !root._modelPicker && !alerts.visible && childContext.hidden && !showPillSpeed && root.querySelector('[data-el="childModel"]').hidden
     && root.querySelector('[data-el="grpQuota"]').hidden && (!grpUsage || grpUsage.hidden);
   if (childAnchor) host.style.display = host.hidden ? 'none' : sideFooter ? 'contents' : 'block';
   const grpUpdate = root.querySelector('[data-el="grpUpdate"]');
@@ -2540,11 +2576,15 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   };
   root._adjustLayout = () => {
     if (childAnchor) {
-      root.classList.remove('dk-hide-all', 'dk-hide-speed', 'dk-hide-cache-hit');
+      root.classList.remove('dk-hide-all', 'dk-hide-speed', 'dk-hide-cache-hit', 'dk-side-model-only');
+      root._modelPicker?.setBubble(true);
       const model = root.querySelector('[data-el="childModel"]');
       // Allow a readable ellipsis, but don't show a sliver of the model or
       // clip the non-shrinking pills when the host splits the sidebar again.
       const overflows = () => root.scrollWidth > root.clientWidth + 1 ||
+        (root._modelPicker && sideFooter &&
+          (root.getBoundingClientRect().right > sideFooter.getBoundingClientRect().right + 1 ||
+           sideFooter.parentElement.scrollWidth > sideFooter.parentElement.clientWidth + 1)) ||
         (!model.hidden && model.clientWidth < Math.min(24, model.scrollWidth));
       if (showPillCacheHit && !host.hidden) {
         const nativeModel = sideFooter.querySelector('[data-testid="model-selector-trigger"]');
@@ -2558,9 +2598,16 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       if (!host.hidden && overflows() && showPillSpeed && (!childContext.hidden || !model.hidden || alerts.visible)) {
         root.classList.add('dk-hide-speed');
       }
+      if (!host.hidden && overflows() && root._modelPicker) {
+        // Side panels are commonly ~350px: keep the interactive model control
+        // and sacrifice optional telemetry before reverting to native.
+        root._closePinned();
+        root.classList.add('dk-side-model-only');
+      }
       if (!host.hidden && overflows()) {
         root._closePinned();
         root.classList.add('dk-hide-all');
+        root._modelPicker?.setBubble(false);
       }
     } else adjustLayout();
     const contextLabel = childTurnOnly ? labels.turnMetrics : labels.context;
@@ -2594,7 +2641,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       if (root._applyModelQuota) root._applyModelQuota();
       root._scheduleLayout?.();
     });
-    if (!childAnchor) {
+    if (!childAnchor || sideFooter) {
       obs.observe(footerLeft, { subtree: true, characterData: true, childList: true });
       root._modelObserver = obs;
     }
@@ -2991,7 +3038,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
   const sync = (render = false) => {
     const detected = findMainFooters();
     const path = location.pathname;
-    const pathId = path.match(/\/c\/([0-9a-f-]{36})/i)?.[1] || '';
+    const pathId = conversationIdFromPath(path);
     const activeFooters = new Set(detected.map(item => item.footer));
     for (const [footer, entry] of mainHosts) {
       if (!activeFooters.has(footer) || !footer.isConnected) removeMain(footer, entry);
@@ -3033,6 +3080,20 @@ function installRuntime(owner, hash, vscodeSidebar) {
     for (const id of children.keys()) if (!ids.has(id)) children.delete(id);
     const snapshots = new Map(anchors);
     const boxData = new Map();
+    // A new side question has a composer and React selector before it has an
+    // ID or telemetry. Mount only the control, with preferences but no copied
+    // main-conversation statistics. Once an ID arrives, normal child data wins.
+    if (sideChatEnabled && footerDefaults?.prefs?.modelEffortPicker) {
+      for (const anchor of document.querySelectorAll('[data-testid="side-question-tab-composer"]')) {
+        const transcript = anchor.previousElementSibling;
+        if (!transcript?.matches('[data-testid="side-question-tab-conversation"]') ||
+            conversationIdOf(transcript) || !anchor.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+            !anchor.querySelector('button[data-testid="model-selector-trigger"]')) continue;
+        snapshots.set(anchor, null);
+        boxData.set(anchor, { prefs: { ...footerDefaults.prefs, showSessionCapsule: false,
+          showQuotaCapsule: false, showUsageCapsule: false }, subagent: { side: true } });
+      }
+    }
     for (const entry of mainHosts.values()) {
       const box = entry.footer.parentElement?.parentElement;
       if (box && entry.data?.subagent) {
@@ -3218,6 +3279,11 @@ function installRuntime(owner, hash, vscodeSidebar) {
       try { timeline.applyServerTimeline(convId, turns, enabled, accentHex); } catch {}
       return true;
     },
+    ackInputPetSync(caller, rev) {
+      if (caller < owner) return 'superseded';
+      if (caller !== owner || disposed) return false;
+      inputPet.ack(rev); return true;
+    },
     applyInputPet(view, images, sig, caller) {
       if (caller < owner) return 'superseded';
       if (caller !== owner || disposed) return false;
@@ -3273,9 +3339,14 @@ function installRuntime(owner, hash, vscodeSidebar) {
       }
       if (!matching.length) return false;
       const pane = matching.find(entry => entry.view && conversationIdOf(entry.view) === convId);
-      if (!pane) return null;
+      // Route-only primary composers require independent confirmation by
+      // their own provider; don't guess from a remote UUID suffix.
+      const routePane = !vscodeSidebar && matching.find(entry => entry.primary && entry.view &&
+        !entry.view.getAttribute('data-cascade-id') && conversationIdFromPath(path) === convId);
+      if (!pane && !routePane) return null;
       let state;
-      try { state = readConversationState(pane.footer, convId); } catch {}
+      try { state = readConversationState((pane || routePane).footer, convId); } catch {}
+      if (!pane && !state) return null;
       try { return readCloudTrajectory(convId, state, includePetPhase === true); } catch { return null; }
     },
     apply(next, path, caller, id, paneKey) {
@@ -3337,7 +3408,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
 }
 
 export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling, vscodeSidebar = false) {
-  const functions = [toView, resetHeader, createUsagePresentation, createQuotaHistoryPresentation, usageChartOptions, usageChartPicker, findMainFooters, findFooterLeft, conversationIdOf, readConversationState, readCompactionEstimate, conversationFolder, findSubagentAnchors, resolveModelPanelLeft, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
+  const functions = [toView, resetHeader, createUsagePresentation, createQuotaHistoryPresentation, usageChartOptions, usageChartPicker, findMainFooters, findFooterLeft, composerConversationId, conversationIdOf, conversationIdFromPath, readConversationState, readCompactionEstimate, conversationFolder, findSubagentAnchors, resolveModelPanelLeft, resolveInheritedLabel, readPickerState, readAgentState, renderAgentEntry, createMotionThemes, motionThemes, createUpstreamEffort, effortEffects, mountEffortBar, mountOrchestratorSwitch, createBubbleColorRuntime, createTimelineRuntime, createLaunchPanelRuntime, createBgWallpaperRuntime, createInputPetRuntime, syncModelPicker, readCloudTrajectory, classifyQuotaFailure, createQuotaScheduler, createQuotaSnapshot, readComposerQuota, pageMount, installRuntime].map(fn => fn.toString()).join('\n');
   const effortBar = `const QUOTA_HISTORY_CSS=${JSON.stringify(QUOTA_HISTORY_CSS)};const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).update(String(vscodeSidebar)).digest('hex').slice(0, 16);
@@ -3667,6 +3738,17 @@ export function startDeckInjector(inspect, options = {}) {
             if (acked === 'superseded') return await supersede();
             if (stopped) break;
           }
+          if (state.pet?.pending && options.onInputPetSettingsPatch) {
+            const { rev, patch } = state.pet.pending;
+            if (Number.isInteger(rev) && Number.isInteger(patch?.inputPetPosition) &&
+                patch.inputPetPosition >= 0 && patch.inputPetPosition <= 100 && patch.inputPetPreferSide === false) {
+              try {
+                await options.onInputPetSettingsPatch({ inputPetPosition: patch.inputPetPosition, inputPetPreferSide: false });
+                const acked = await run(`globalThis.__agyCapsuleDeck?.ackInputPetSync(${owner},${rev})??false`);
+                if (acked === 'superseded') return await supersede();
+              } catch {}
+            }
+          }
           if (state.bubbleColorSync?.patches?.length) {
             try { options.onBubbleColorPatch?.(state.bubbleColorSync.patches); } catch {}
             const acked = await run(`globalThis.__agyCapsuleDeck?.ackBubbleColorSync(${owner},${Number(state.bubbleColorSync.rev) || 0})??false`);
@@ -3684,7 +3766,7 @@ export function startDeckInjector(inspect, options = {}) {
             ? state.panes
             : (state.hasFooter === true
                 ? [{ key: null, primary: true, focused: true,
-                    conversationId: state.conversationId || state.path.match(/\/c\/([0-9a-f-]{36})/i)?.[1] || '',
+                    conversationId: state.conversationId || conversationIdFromPath(state.path),
                     loaded: state.loadedMain, modelConversationId: state.modelConversationId,
                     modelFamilies: state.modelFamilies, contextEstimate: state.contextEstimate }]
                 : []);

@@ -6,7 +6,7 @@
 
 先看 **Antigravity Desktop** 打开 SSH 项目时是否出现独立窗口。
 
-**同一窗口切换本地和远程对话**时，如果页面仍由本地主机提供，底栏由本地插件负责。找不到对应的本地数据库时，插件会按会话 ID 读取当前输入框的统计。页面只加载了部分记录时，完整上下文和整轮统计可能不可用。手动填写 SSH 主机只能建立转发，无法改变页面归属。
+**同一窗口切换本地和远程对话（Remote Project）**：v2.0.2 起支持。页面仍由本地主机提供时，底栏由本地插件负责。找不到对应的本地数据库时，插件会按会话 ID 读取当前输入框的统计。页面只加载了部分记录时，完整上下文和整轮统计可能不可用。手动填写 SSH 主机只能建立转发，无法改变页面归属。
 
 **独立 SSH 窗口**按以下步骤配置。
 
@@ -89,7 +89,7 @@ SSH 远程窗口提示 F1，不一定是本机调试端口没开，也可能是�
 
 First check whether **Antigravity Desktop** opens a separate SSH window.
 
-**Shared window.** If the local host serves the page for both local and remote chats, the local plugin owns the footer. When no matching local database exists, it reads the current composer's statistics by conversation ID. A partial history may lack full context or turn totals. Manually specifying the SSH host sets up forwarding but does not change which host serves the page.
+**Shared window (Remote Project).** Supported starting with v2.0.2. If the local host serves the page for both local and remote chats, the local plugin owns the footer. When no matching local database exists, it reads the current composer's statistics by conversation ID. A partial history may lack full context or turn totals. Manually specifying the SSH host sets up forwarding but does not change which host serves the page.
 
 **Separate SSH window.** Follow the setup below.
 

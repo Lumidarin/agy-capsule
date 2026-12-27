@@ -260,7 +260,7 @@ https://github.com/user-attachments/assets/9f5bf1c6-1284-4e17-a380-defdee83f60c
 
 ### SSH 远程 Linux
 
-使用 Antigravity Desktop 通过 SSH 连接远程 Linux 时，请在**本地电脑和远程服务器上都安装并启用 v1.8.0 或更新版本**，并确保本地 Antigravity 带 `--remote-debugging-port=0` 启动。
+Antigravity Desktop 在同一窗口打开 Remote Project 时，v2.0.2 起支持远程对话的底栏胶囊，由本地插件读取当前会话已加载的数据。独立 SSH 远程窗口则请在**本地电脑和远程服务器上都安装并启用 v1.8.0 或更新版本**。两种模式均需确保本地 Antigravity 带 `--remote-debugging-port=0` 启动。
 
 插件默认自动转发调试端口。可在本地侧栏 **设置 → SSH 远程** 查看状态、指定主机或重启转发。完整步骤见 [SSH 远程连接指南](./docs/ssh-remote.md#中文)。
 
@@ -318,7 +318,8 @@ node --test "test/*.test.mjs"
 - **Split 分屏**：各个可见主对话窗口同时显示属于自己的底栏胶囊，侧栏跟随当前聚焦的对话。
 - **子 Agent 对话**：打开子 Agent 对话时，底部除额度胶囊外具备完整的底栏功能（模型为只读，本轮统计按最近一次执行计算）。缺少对应记录时隐藏该胶囊；父对话的模型和数据不会被拿来补位。
 - **云端项目**：云端项目对话目前已能显示底栏胶囊（上下文、生成速度、最近请求等），但 Antigravity 宿主暂未在云端项目窗口中提供插件侧栏。插件设置仍与本地窗口共用，可在本地项目侧栏里修改。
-- **SSH 远程 Linux**：支持在 SSH 远程窗口显示底栏胶囊，本地与远程窗口各自更新，互不干扰。需在两端安装并启用插件，详见 [SSH 远程连接指南](./docs/ssh-remote.md#中文)。
+- **Remote Project（同一窗口）**：v2.0.2 起支持在同一 Antigravity Desktop 窗口中切换本地与 SSH 远程项目对话，底栏胶囊按各自会话显示。远程对话仅加载部分记录时，完整上下文和整轮统计可能不可用。
+- **SSH 远程 Linux（独立窗口）**：支持在 SSH 远程窗口显示底栏胶囊，本地与远程窗口各自更新，互不干扰。需在两端安装并启用插件，详见 [SSH 远程连接指南](./docs/ssh-remote.md#中文)。
 - **Antigravity CLI（`agy`）**：如果你也在终端里使用 `agy`，可以搭配姐妹项目 **[agy-capsule-cli](https://github.com/Lumidarin/agy-capsule-cli)** —— 面向 Antigravity CLI 的可定制 statusline，支持自由开关与配色，并提供[在线配置器](https://lumidarin.github.io/agy-capsule-cli/)。
 
 ## 下一站

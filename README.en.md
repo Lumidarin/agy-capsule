@@ -260,7 +260,7 @@ Please install agy-capsule for me following https://github.com/Lumidarin/agy-cap
 
 ### SSH remote Linux
 
-When Antigravity Desktop connects to a remote Linux host over SSH, **install and enable v1.8.0 or later on both your local computer and the remote server**, and launch local Antigravity with `--remote-debugging-port=0`.
+For Remote Projects opened in the same Antigravity Desktop window, v2.0.2 supports remote conversation footer capsules using the current conversation data loaded in the local page. For a separate SSH remote window, **install and enable v1.8.0 or later on both your local computer and the remote server**. Both modes require launching local Antigravity with `--remote-debugging-port=0`.
 
 The local plugin forwards the debugging port automatically by default. Open **Settings → SSH Remote** in the local sidebar to view status, specify a host, or restart forwarding. See the [SSH remote guide](./docs/ssh-remote.md#english) for the full setup.
 
@@ -309,7 +309,8 @@ Browser regression tests are optional. With Playwright and Chromium installed, r
 - **Split view**: Every visible main conversation shows its own footer capsules at the same time; the sidebar follows the focused conversation.
 - **Subagent conversations**: Subagent conversations include all footer capsule features except quota (with a read-only model badge, and turn metrics counted per latest execution). Each capsule stays hidden when its own data is unavailable; it never substitutes data from the parent conversation.
 - **Cloud projects**: Cloud project conversations already show the footer capsules (context, speed, latest request, etc.), though the Antigravity host does not yet expose the plugin sidebar in cloud windows. Settings are shared with local windows and can be adjusted from any local project's sidebar.
-- **SSH remote Linux**: Footer capsules work in SSH remote windows, with local and remote windows updating independently. Install and enable the plugin on both hosts; see the [SSH remote guide](./docs/ssh-remote.md#english).
+- **Remote Projects (shared window)**: Starting with v2.0.2, footer capsules follow the current conversation when switching between local and SSH remote projects in the same Antigravity Desktop window. Full context and turn totals may be unavailable when only part of the remote conversation history is loaded.
+- **SSH remote Linux (separate window)**: Footer capsules work in SSH remote windows, with local and remote windows updating independently. Install and enable the plugin on both hosts; see the [SSH remote guide](./docs/ssh-remote.md#english).
 - **Antigravity CLI (`agy`)**: If you also use `agy` in the terminal, check out the companion project **[agy-capsule-cli](https://github.com/Lumidarin/agy-capsule-cli)** — a customizable statusline for Antigravity CLI with per-item toggles, custom colors, and an [online configurator](https://lumidarin.github.io/agy-capsule-cli/).
 
 ## Next stops

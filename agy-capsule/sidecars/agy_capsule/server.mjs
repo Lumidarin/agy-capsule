@@ -32,6 +32,7 @@ import { createQuotaExporter } from './quota_export.mjs';
 import { createQuotaHistory, hashAccountKey } from './quota_history.mjs';
 import { createResetFeed } from './gemini_resets.mjs';
 import { createSshCdpBridge } from './ssh_cdp_bridge.mjs';
+import { createClaudeMemSidecarBridge } from './claude_mem.mjs';
 
 const SIDECAR_STARTED_AT = Date.now();
 const LAUNCH_WARMUP_GRACE_MS = 1800;
@@ -39,6 +40,7 @@ const settingsStore = createSettingsStore();
 const quotaExporter = createQuotaExporter();
 const quotaHistory = createQuotaHistory();
 const bubbleColorStore = createBubbleColorStore();
+const claudeMemBridge = createClaudeMemSidecarBridge();
 const checkVersion = createVersionChecker({ getPrefs: () => settingsStore.read() });
 const updatePlugin = createPluginUpdater({ sidecarDirectory: dirname(fileURLToPath(import.meta.url)), checkVersion });
 const updateFlow = {
@@ -772,7 +774,7 @@ const UI_HTML = createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
   routes: assetRoutes, quotaExporter });
 
 const rememberCloudTelemetry = cloudTelemetryStore.set;
-export { inspectConversation, inspectUsage, readUsageData, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry };
+export { inspectConversation, inspectUsage, readUsageData, readBgWallpaper, readInputPet, readLaunchPanel, saveBgWallpaper, saveLaunchWallpaper, savePetImage, UI_HTML, parseGenRow, parseUsageRow, readConversationSnapshot, readConversationTimeline, readConversationUsage, rememberCloudTelemetry, claudeMemBridge };
 
 const isMain = (() => {
   try {
@@ -991,6 +993,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     ok: true,
     sshBridge: (await sshBridge?.restart?.()) ?? null,
   }), 'POST');
+  app.api('/api/claude-mem', (data) => claudeMemBridge.handleAction(data), 'POST');
   const ready = app.run();
   installAsyncHostRoutes(app);
   await ready;

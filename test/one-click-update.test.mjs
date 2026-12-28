@@ -176,6 +176,133 @@ test('compressed and extracted size limits and network deadline are enforced', a
   }), { reason: 'timeout' });
 });
 
+test('one-click update accepts steady body progress beyond the header deadline', async t => {
+  const instance = fixture(t);
+  const bytes = archive();
+  const chunkSize = Math.ceil(bytes.length / 6);
+  let offset = 0;
+  const start = performance.now();
+  const result = await instance.updater(null, {
+    downloadOptions: {
+      timeoutMs: 160, idleTimeoutMs: 160, overallTimeoutMs: 2000,
+      fetchImpl: async () => new Response(new ReadableStream({
+        async pull(controller) {
+          await delay(45);
+          controller.enqueue(bytes.subarray(offset, offset += chunkSize));
+          if (offset >= bytes.length) controller.close();
+        },
+      })),
+    },
+  })(latest);
+  assert.ok(performance.now() - start > 160);
+  assert.deepEqual(result, { status: 'updated', version: latest });
+  assert.equal(JSON.parse(readFileSync(join(instance.root, 'plugin.json'), 'utf8')).version, latest);
+});
+
+test('stalled body and indefinitely dripping body both time out and leave installation untouched', async t => {
+  for (const stall of [true, false]) {
+    const instance = fixture(t);
+    let cancelled = false, sent = 0;
+    const result = await instance.updater(null, {
+      downloadOptions: {
+        timeoutMs: 160, idleTimeoutMs: 160, overallTimeoutMs: 360,
+        fetchImpl: async () => new Response(new ReadableStream({
+          async pull(controller) {
+            if (stall && sent) return new Promise(() => {});
+            await delay(45);
+            if (!cancelled) { controller.enqueue(Uint8Array.of(1)); sent++; }
+          },
+          cancel() { cancelled = true; },
+        })),
+      },
+    })(latest);
+    assert.deepEqual(result, { status: 'error', reason: 'timeout', diagnostics: { step: 'download' } });
+    assert.equal(cancelled, true, 'reader cancelled on abort');
+    assert.ok(stall ? sent === 1 : sent > 1, 'distinguish idle and overall cap');
+    instance.unchanged();
+  }
+});
+
+test('redirects share the finite header deadline, and a timeout never retries', async t => {
+  const instance = fixture(t);
+  let calls = 0;
+  const result = await instance.updater(null, {
+    downloadOptions: {
+      timeoutMs: 160, overallTimeoutMs: 2000,
+      fetchImpl: async (url, { signal }) => {
+        calls++;
+        await delay(100, undefined, { signal });
+        return Response.redirect(downloadUrl);
+      },
+    },
+  })(latest);
+  assert.deepEqual(result, { status: 'error', reason: 'timeout', diagnostics: { step: 'download' } });
+  assert.equal(calls, 2, 'deadline spans both header requests; there is no fallback retry');
+  instance.unchanged();
+});
+
+test('network fallback shares the overall deadline', async t => {
+  const instance = fixture(t);
+  const urls = [];
+  const result = await instance.updater(null, {
+    downloadOptions: {
+      timeoutMs: 500, overallTimeoutMs: 230,
+      fetchImpl: async (url, { signal }) => {
+        urls.push(url);
+        await delay(140, undefined, { signal });
+        if (url === archiveUrl) throw new Error('network');
+        return new Response(archive());
+      },
+    },
+  })(latest);
+  assert.deepEqual(result, { status: 'error', reason: 'timeout', diagnostics: { step: 'download' } });
+  assert.equal(urls.length, 2);
+  assert.match(urls[1], /^https:\/\/github\.com\//);
+  instance.unchanged();
+});
+
+test('successful and rejected downloads clear both deadline timers', async () => {
+  for (const rejected of [false, true]) {
+    let signal;
+    const pending = downloadArchive(archiveUrl, {
+      timeoutMs: 40, overallTimeoutMs: 60,
+      fetchImpl: async (_url, options) => {
+        signal = options.signal;
+        return rejected ? new Response(null, { status: 503 }) : new Response('complete');
+      },
+    });
+    if (rejected) await assert.rejects(pending, { reason: 'download' });
+    else assert.equal((await pending).toString(), 'complete');
+    await delay(90);
+    assert.equal(signal.aborted, false);
+  }
+});
+
+test('one-click update still succeeds through the permitted network fallback', async t => {
+  const instance = fixture(t);
+  const urls = [];
+  const result = await instance.updater(async url => {
+    urls.push(url);
+    return url === archiveUrl ? new Response(null, { status: 503 }) : new Response(archive());
+  })(latest);
+  assert.deepEqual(result, { status: 'updated', version: latest });
+  assert.equal(urls.length, 2);
+  assert.match(urls[1], /^https:\/\/github\.com\//);
+});
+
+test('compressed default cap permits 9 MiB but rejects more than 16 MiB', async () => {
+  const nine = Buffer.alloc(9 * 1024 * 1024);
+  assert.equal((await downloadArchive(archiveUrl, { fetchImpl: async () => new Response(nine) })).length, nine.length);
+  await assert.rejects(downloadArchive(archiveUrl, {
+    fetchImpl: async () => new Response('x', { headers: { 'Content-Length': 16 * 1024 * 1024 + 1 } }),
+  }), { reason: 'size' });
+  await assert.rejects(downloadArchive(archiveUrl, {
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(Buffer.alloc(16 * 1024 * 1024)); controller.enqueue(Uint8Array.of(1)); controller.close(); },
+    })),
+  }), { reason: 'size' });
+});
+
 test('invalid downloads and invalid archives never touch the live plugin', async t => {
   const instance = fixture(t);
   const noManifest = packageFiles();

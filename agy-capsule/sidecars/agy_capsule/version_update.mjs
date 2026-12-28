@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink,
 import { homedir } from 'node:os';
 import { basename, dirname, join, posix, relative, resolve, sep, win32 } from 'node:path';
 import { compareVersions, parseVersion, REPO } from './version_check.mjs';
-import { downloadArchive, readRuntimeArchive, ROOT_FILES, SIDECAR_PATH, UpdateError } from './update_archive.mjs';
+import { downloadArchive, readRuntimeArchive, ROOT_FILES, SIDECAR_PATH, UpdateError, DOWNLOAD_OVERALL_TIMEOUT_MS } from './update_archive.mjs';
 
 export const UPDATE_ROUTE = '/api/update';
 const markerName = '.update-in-progress';
@@ -251,11 +251,15 @@ export function createPluginUpdater({
       const tag = encodeURIComponent(release.releaseTag);
       const url = `https://api.github.com/repos/${REPO}/tarball/${tag}`;
       let archive;
+      const downloadStarted = performance.now();
       try {
         archive = await downloadArchive(url, downloadOptions);
       } catch (err) {
         if (err instanceof UpdateError && err.reason === 'download') {
-          archive = await downloadArchive(`https://github.com/${REPO}/archive/refs/tags/${tag}.tar.gz`, downloadOptions);
+          const remaining = (downloadOptions?.overallTimeoutMs ?? DOWNLOAD_OVERALL_TIMEOUT_MS) - (performance.now() - downloadStarted);
+          if (remaining <= 0) throw new UpdateError('timeout');
+          archive = await downloadArchive(`https://github.com/${REPO}/archive/refs/tags/${tag}.tar.gz`,
+            { ...downloadOptions, overallTimeoutMs: remaining });
         } else {
           throw err;
         }

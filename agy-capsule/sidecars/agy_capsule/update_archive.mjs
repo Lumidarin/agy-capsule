@@ -13,11 +13,32 @@ const redirects = new Set([301, 302, 303, 307, 308]);
 const unzip = promisify(gunzip);
 export const ROOT_FILES = ['plugin.json', 'logo.svg', 'README.md', 'THIRD-PARTY-NOTICES.md'];
 export const SIDECAR_PATH = 'sidecars/agy_capsule';
+export const DOWNLOAD_OVERALL_TIMEOUT_MS = 10 * 60_000;
 
 export async function downloadArchive(startUrl, {
-  fetchImpl = (...args) => fetch(...args), timeoutMs = 30_000, maxBytes = 8 * 1024 * 1024,
+  fetchImpl = (...args) => fetch(...args), timeoutMs = 30_000, idleTimeoutMs = timeoutMs,
+  overallTimeoutMs = DOWNLOAD_OVERALL_TIMEOUT_MS, maxBytes = 16 * 1024 * 1024,
 } = {}) {
-  const signal = AbortSignal.timeout(timeoutMs);
+  const controller = new AbortController(), { signal } = controller;
+  const abort = () => controller.abort(new UpdateError('timeout'));
+  const overall = setTimeout(abort, overallTimeoutMs);
+  // Bound the entire header/redirect phase; once the body starts, only
+  // actual bytes reset its inactivity timer.
+  let inactivity = setTimeout(abort, timeoutMs);
+  const resetIdle = () => {
+    clearTimeout(inactivity);
+    inactivity = setTimeout(abort, idleTimeoutMs);
+  };
+  const wait = async operation => {
+    signal.throwIfAborted();
+    let listener;
+    const aborted = new Promise((_, reject) => {
+      listener = () => reject(signal.reason);
+      signal.addEventListener('abort', listener, { once: true });
+    });
+    try { return await Promise.race([operation(), aborted]); }
+    finally { signal.removeEventListener('abort', listener); }
+  };
   function approvedUrl(value, base) {
     const url = typeof value === 'string' && value && URL.parse(value, base);
     if (!url || url.protocol !== 'https:' || !allowedHosts.has(url.hostname) || url.port || url.username || url.password) {
@@ -28,7 +49,7 @@ export async function downloadArchive(startUrl, {
   try {
     let url = approvedUrl(startUrl);
     for (let i = 0; i <= 4; i++) {
-      const res = await fetchImpl(url, { redirect: 'manual', signal, headers: { 'User-Agent': 'agy-capsule' } });
+      const res = await wait(() => fetchImpl(url, { redirect: 'manual', signal, headers: { 'User-Agent': 'agy-capsule' } }));
       if (res.url) {
         try { approvedUrl(res.url); } catch (error) { void res.body?.cancel().catch(() => {}); throw error; }
       }
@@ -45,14 +66,16 @@ export async function downloadArchive(startUrl, {
         void res.body.cancel().catch(() => {});
         throw new UpdateError('size');
       }
+      resetIdle();
       const chunks = [];
       let size = 0;
       const reader = res.body.getReader();
       try {
         while (true) {
           signal.throwIfAborted();
-          const { value, done } = await reader.read();
+          const { value, done } = await wait(() => reader.read());
           if (done) return Buffer.concat(chunks, size);
+          if (value.byteLength) resetIdle();
           size += value.byteLength;
           if (size > maxBytes) throw new UpdateError('size');
           chunks.push(Buffer.from(value));
@@ -68,6 +91,9 @@ export async function downloadArchive(startUrl, {
   } catch (error) {
     if (error instanceof UpdateError) throw error;
     throw new UpdateError(signal.aborted || error?.name === 'TimeoutError' ? 'timeout' : 'download');
+  } finally {
+    clearTimeout(overall);
+    clearTimeout(inactivity);
   }
 }
 

@@ -21,6 +21,7 @@ import { createDesktopPet, isConversationId, isProjectId } from './desktop_pet.m
 import { createCdpNoticeManager } from './cdp_notice.mjs';
 import { createCloudTelemetryStore } from './cloud_telemetry.mjs';
 import { createUsageHistory } from './usage_history.mjs';
+import { createUsageHistoryStore } from './usage_history_store.mjs';
 import { createUsageLifecycle, hasActiveQuotaConsumer, hasBackgroundQuotaConsumer, hasDeckConversationConsumer, hasDeckUsageConsumers, hasLaunchUsageConsumer, hasQuotaHistoryConsumer, hasSidebarConversationConsumer, hasSidebarQuotaConsumer, hasSidebarUsageConsumer } from './usage_lifecycle.mjs';
 import { buildLaunchView, createWallpaperStore, launchSignature } from './launch_panel.mjs';
 import { BG_WALLPAPER_MAX_BYTES, bgWallpaperSignature, buildBgWallpaperView, createBgWallpaperStore } from './bg_wallpaper.mjs';
@@ -524,10 +525,13 @@ function readTimeline(convId) {
   return { enabled: true, accentHex, turns };
 }
 
+const usageHistoryStore = createUsageHistoryStore();
 const usageHistory = createUsageHistory({
   directories: conversationDirs,
   readRequests: readConversationUsage,
   getActiveIds: getActiveConversationIds,
+  store: usageHistoryStore,
+  isPersistent: () => settingsStore.read().persistUsageHistory === true,
 });
 
 // Conversations are scanned only while a setting shows their history.
@@ -761,11 +765,25 @@ function inspectQuotaHistory(data = {}) {
   if (!enabled) return { enabled: false };
   return { enabled: true, ...quotaHistory.read({ accountId, currentGroups: cachedQuota?.quotaGroups || [] }) };
 }
+function inspectUsageHistory(data = {}) {
+  const enabled = settingsStore.read().persistUsageHistory === true;
+  if (data?.action === 'clear') {
+    const res = usageHistoryStore.clear();
+    if (!res?.ok) {
+      return { ok: false, cleared: false, error: res?.error || 'clear_failed', enabled };
+    }
+    usageLifecycle.invalidate();
+    void deckInjector?.tick?.();
+    return { ok: true, cleared: true, enabled };
+  }
+  return { enabled };
+}
 const assetRoutes = {
   '/api/launch-wallpaper': saveLaunchWallpaper,
   '/api/bg-wallpaper': saveBgWallpaper,
   '/api/pet-image': savePetImage,
   '/api/quota-history': inspectQuotaHistory,
+  '/api/usage-history': inspectUsageHistory,
 };
 const UI_HTML = createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEASES_URL, versionRoute: VERSION_ROUTE,
   updateRoute: UPDATE_ROUTE, diagnosticSystem, desktopPet: petSupported, composer: composerFeatures,
@@ -949,6 +967,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     const prevPrefs = settingsStore.read();
     const wasExporting = prevPrefs.exportQuotaJson === true;
     const wasHistory = prevPrefs.showQuotaHistory === true;
+    const wasPersistUsage = prevPrefs.persistUsageHistory === true;
     const prefs = settingsStore.update(data);
     if (wasExporting && !prefs.exportQuotaJson) quotaExporter.clear();
     if (!wasExporting && prefs.exportQuotaJson && cachedQuota !== null && lastQuotaSuccessAt > 0) {
@@ -961,6 +980,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
         cloudPaygo: cachedQuota.cloudPaygo === true,
       });
     }
+    if (wasPersistUsage !== (prefs.persistUsageHistory === true)) usageLifecycle.invalidate();
     usageLifecycle.sync(prefs);
     syncQuotaActivity();
     desktopPet?.sync();

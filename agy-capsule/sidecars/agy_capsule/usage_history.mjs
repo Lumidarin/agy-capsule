@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sqlitePairStamp } from './sqlite_cache.mjs';
+import { fileIdForPath } from './usage_history_store.mjs';
 
 const COUNTERS = ['uncached', 'cacheRead', 'cacheWrite', 'output'];
 const RECENT_WRITE_MS = 60_000;
@@ -268,11 +269,17 @@ export function createUsageHistory({
   recentMs = RECENT_WRITE_MS,
   now = Date.now,
   pause = () => new Promise(resolve => setImmediate(resolve)),
+  store = null,
+  isPersistent = () => false,
 }) {
   let state = null;
   let totals = null;
   let scanning = null;
-  async function scan(index, extraActiveIds = []) {
+  let mode = null;
+  let scanToken = 0;
+  const useStore = () => Boolean(store && isPersistent());
+
+  async function scanMemory(index, token, extraActiveIds = []) {
     const { files } = index;
     const activeIds = new Set([...(getActiveIds() || []), ...extraActiveIds].filter(Boolean));
     const present = new Set();
@@ -283,7 +290,7 @@ export function createUsageHistory({
       let names = [];
       try { names = readdirSync(directory).sort(); } catch {}
       for (const name of names) {
-        if (index !== state) return { ...emptyTotals(), unread: 0 };
+        if (index !== state || token !== scanToken) return { ...emptyTotals(), unread: 0 };
         if (!name.endsWith('.db')) continue;
         const path = join(directory, name);
         const before = pairStamp(path);
@@ -296,7 +303,7 @@ export function createUsageHistory({
           const immutable = !before.hasWal && !activeIds.has(conversationId) && !recentlyModified;
           try {
             const requests = readRequests(path, { immutable });
-            if (index !== state) return { ...emptyTotals(), unread: 0 };
+            if (index !== state || token !== scanToken) return { ...emptyTotals(), unread: 0 };
             const after = pairStamp(path);
             if (!after) present.delete(path);
             else if (after.key === before.key) {
@@ -308,7 +315,7 @@ export function createUsageHistory({
         if (stale || ++unchanged % 64 === 0) await pause();
       }
     }
-    if (index !== state) return { ...emptyTotals(), unread: 0 };
+    if (index !== state || token !== scanToken) return { ...emptyTotals(), unread: 0 };
     for (const path of files.keys()) {
       if (present.has(path)) continue;
       index.deleteFile(path);
@@ -317,19 +324,93 @@ export function createUsageHistory({
     if (changed) totals = index.snapshot();
     return { ...totals, unread };
   }
+
+  async function scanStore(token, extraActiveIds = []) {
+    let stamps;
+    let expectedClearToken;
+    try {
+      stamps = store.readStamps();
+      expectedClearToken = store.clearToken();
+    } catch {
+      state ??= createIndex();
+      return scanMemory(state, token, extraActiveIds);
+    }
+    const activeIds = new Set([...(getActiveIds() || []), ...extraActiveIds].filter(Boolean));
+    const presentFileIds = new Set();
+    let unchanged = 0;
+    let unread = 0;
+    for (const directory of directories) {
+      let names = [];
+      try { names = readdirSync(directory).sort(); } catch {}
+      for (const name of names) {
+        if (token !== scanToken) return { ...emptyTotals(), unread: 0 };
+        if (!name.endsWith('.db')) continue;
+        const path = join(directory, name);
+        const before = pairStamp(path);
+        if (!before) continue;
+        const fileId = fileIdForPath(path);
+        presentFileIds.add(fileId);
+        const stale = stamps.get(fileId) !== before.key;
+        if (stale) {
+          const conversationId = name.slice(0, -3);
+          const recentlyModified = now() - before.mtimeMs < recentMs;
+          const immutable = !before.hasWal && !activeIds.has(conversationId) && !recentlyModified;
+          try {
+            const requests = readRequests(path, { immutable });
+            if (token !== scanToken) return { ...emptyTotals(), unread: 0 };
+            const after = pairStamp(path);
+            if (!after) presentFileIds.delete(fileId);
+            else if (after.key === before.key) {
+              const res = store.recordFile(path, before.key, requests, { expectedClearToken });
+              if (res?.stale) {
+                expectedClearToken = store.clearToken();
+                stamps = store.readStamps();
+                unread++;
+              }
+            } else unread++;
+          } catch { unread++; }
+        }
+        if (stale || ++unchanged % 64 === 0) await pause();
+      }
+    }
+    if (token !== scanToken) return { ...emptyTotals(), unread: 0 };
+    try {
+      store.pruneMissingFiles(presentFileIds);
+      return { ...store.summarize(timezone()), unread };
+    } catch {
+      state ??= createIndex();
+      return scanMemory(state, token, extraActiveIds);
+    }
+  }
+
   const clear = () => {
+    scanToken++;
     state?.dispose();
-    state = totals = scanning = null;
+    state = totals = scanning = mode = null;
+    store?.close?.();
   };
   return {
     clear,
     read(options = {}) {
+      const nextMode = useStore() ? 'store' : 'memory';
+      if (mode !== null && mode !== nextMode) clear();
       if (scanning) return scanning;
-      // Rebuild if the OS time zone changes, since the day buckets are local.
-      if (state && state.zone !== timezone()) clear();
-      state ??= createIndex();
+      mode = nextMode;
       const extra = options?.activeId ? [options.activeId] : [];
-      const promise = scan(state, extra).finally(() => {
+      const token = scanToken;
+      let promise;
+      if (nextMode === 'store') {
+        promise = scanStore(token, extra);
+      } else {
+        // Rebuild if the OS time zone changes, since the day buckets are local.
+        if (state && state.zone !== timezone()) {
+          state.dispose();
+          state = totals = null;
+        }
+        state ??= createIndex();
+        promise = scanMemory(state, token, extra);
+      }
+      promise = promise.finally(() => {
         if (scanning === promise) scanning = null;
       });
       scanning = promise;

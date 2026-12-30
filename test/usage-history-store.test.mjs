@@ -9,6 +9,7 @@ import { createUsageHistory, summarizeUsage } from '../agy-capsule/sidecars/agy_
 import { createUsageLifecycle } from '../agy-capsule/sidecars/agy_capsule/usage_lifecycle.mjs';
 import { DEFAULT_SETTINGS } from '../agy-capsule/sidecars/agy_capsule/settings.mjs';
 import { createPresentation } from '../agy-capsule/sidecars/agy_capsule/ui.mjs';
+import { createUsagePresentation } from '../agy-capsule/sidecars/agy_capsule/usage_ui.mjs';
 
 const vi = value => { let n = BigInt(value); const bytes = []; while (n >= 128n) { bytes.push(Number(n & 127n) | 128); n >>= 7n; } return Buffer.from([...bytes, Number(n)]); };
 const integer = (field, n) => Buffer.concat([vi(field * 8), vi(n)]);
@@ -271,15 +272,24 @@ test('server wires persistUsageHistory, POST /api/usage-history clear, i18n, and
   assert.equal(DEFAULT_SETTINGS.persistUsageHistory, false);
   assert.ok(routes.has('POST /api/usage-history'));
   assert.ok(UI_HTML.includes('data-setting-card="persistUsageHistory"'));
-  assert.ok(UI_HTML.includes('id="setting-usage-history-clear"'));
-  assert.ok(UI_HTML.includes('id="usage-history-clear-status" role="alert"'));
+  assert.ok(UI_HTML.includes('data-uh-clear'));
+  assert.equal(UI_HTML.includes('id="setting-usage-history-clear"'), false, 'Clear button lives in Statistics header, not Settings');
 
   const ui = createPresentation();
   for (const locale of ['en', 'zh-CN', 'zh-TW']) {
-    for (const key of ['persistUsageHistory', 'persistUsageHistoryTip', 'usageHistoryClear', 'usageHistoryClearConfirm', 'usageHistoryCleared', 'usageHistoryClearFailed']) {
+    for (const key of ['persistUsageHistory', 'persistUsageHistoryTip']) {
       assert.ok(ui.dictionaries[locale][key], `missing ${locale}.${key}`);
     }
   }
+  const usageUi = createUsagePresentation(ui.formatTokens, ui.escapeHtml);
+  const sampleData = { days: [{ date: '2026-12-10', requests: 1, uncached: 500, cacheRead: 0, cacheWrite: 0, output: 100, models: [{ name: 'Gemini Neon', requests: 1, uncached: 500, cacheRead: 0, cacheWrite: 0, output: 100 }] }], undated: { requests: 0, uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0 }, unread: 0 };
+  const actOff = usageUi.activityHtml(sampleData, { today: '2026-12-10', language: 'en' });
+  assert.equal(actOff.includes('data-uh-clear'), false);
+  const actOn = usageUi.activityHtml(sampleData, { today: '2026-12-10', language: 'en', canClear: true, confirmClear: true, clearError: true, persistent: true });
+  assert.ok(actOn.includes('data-uh-clear') && actOn.includes('data-qh-confirm="true"') && actOn.includes('role="alert"'));
+  assert.ok(actOn.includes('usage-history.sqlite'), 'persisted scope tooltip reflects SQLite archive');
+  const modFallback = usageUi.modelsHtml(sampleData, { today: '2026-12-10', language: 'zh-CN', canClear: true, persistent: true });
+  assert.ok(modFallback.includes('data-uh-clear') && modFallback.includes('清空'));
 
   const settingsRoute = routes.get('POST /api/settings');
   const usageHistoryRoute = routes.get('POST /api/usage-history');

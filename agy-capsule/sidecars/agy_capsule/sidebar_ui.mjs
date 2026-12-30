@@ -1146,11 +1146,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .fx-pv-track[data-shape="claude"] .fx-pv-tick { width: 2.5px; height: 5px; border-radius: 1px; }
     .pv-bubble-card { display: flex; flex-direction: column; gap: 8px; }
     .pv-bubble-card > .setting-head { justify-content: space-between; gap: 8px; flex-wrap: nowrap; }
-    .pv-bubble-left, .setting-head-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-    .setting-action-card > .setting-head { justify-content: space-between; gap: 8px; flex-wrap: nowrap; }
-    .setting-clear-btn { flex: 0 0 auto; white-space: nowrap; }
-    .setting-clear-btn[data-confirm="true"] { color: #f87171; border-color: color-mix(in srgb, #f87171 55%, var(--border, #444)); }
-    .setting-action-card > .pv-launch-note { margin-top: 5px; }
+    .pv-bubble-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
     .pv-launch-card { display: flex; flex-direction: column; gap: 9px; }
     .pv-launch-card[hidden] { display: none; }
     .pv-launch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -1731,20 +1727,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ${renderCheckCard({ id: 'setting-usage-activity', helpId: 'usage-scope', key: 'showUsageActivity', tip: 'usageSectionTip', checked: DEFAULT_SETTINGS.showUsageActivity })}
     ${renderCheckCard({ id: 'setting-model-usage', key: 'showModelUsage', checked: DEFAULT_SETTINGS.showModelUsage })}
     ${quotaHistory ? renderCheckCard({ id: 'setting-quota-history', helpId: 'quota-history-scope', key: 'showQuotaHistory', tip: 'showQuotaHistoryTip', checked: DEFAULT_SETTINGS.showQuotaHistory }) : ''}
-    ${usageHistoryPersist ? `<div class="setting-card metric-setting setting-action-card" data-setting-card="persistUsageHistory" data-checked="${DEFAULT_SETTINGS.persistUsageHistory}">
-      <div class="setting-head">
-        <div class="setting-head-main">
-          <label class="setting-check">
-            <input id="setting-persist-usage-history" name="persistUsageHistory" type="checkbox"${DEFAULT_SETTINGS.persistUsageHistory ? ' checked' : ''} aria-describedby="help-persist-usage-history" />
-            <span data-i18n="persistUsageHistory"></span>
-          </label>
-          <span class="setting-help-dot" aria-hidden="true">?</span>
-        </div>
-        <button type="button" class="pv-launch-btn setting-clear-btn" id="setting-usage-history-clear" data-usage-history-clear data-confirm="false" data-i18n="usageHistoryClear"></button>
-      </div>
-      <div class="pv-launch-note" id="usage-history-clear-status" role="alert" hidden></div>
-      <div class="metric-help" id="help-persist-usage-history" role="tooltip" data-i18n="persistUsageHistoryTip"></div>
-    </div>` : ''}
+    ${usageHistoryPersist ? renderCheckCard({ id: 'setting-persist-usage-history', helpId: 'persist-usage-history', key: 'persistUsageHistory', tip: 'persistUsageHistoryTip', checked: DEFAULT_SETTINGS.persistUsageHistory }) : ''}
     ${renderCheckCard({ id: 'setting-usage-tooltip-delay', helpId: 'usage-tooltip-delay', key: 'usageTooltipDelay', tip: 'usageTooltipDelayTip', checked: DEFAULT_SETTINGS.usageTooltipDelay })}
 
     ${renderScopeHeader('alert', 'alertCapsuleSection', 'showAlertCapsule', 'showAlertSidebar')}
@@ -2085,7 +2068,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     const quotaHistoryUi = (${createQuotaHistoryPresentation.toString()})(presentation.formatGroupTitle, presentation.escapeHtml);
     const quotaHistorySupported = ${quotaHistory};
     const usageHistoryPersistSupported = ${usageHistoryPersist};
-    let uhClearBusy = false, uhConfirmClear = false, uhConfirmTimer = null, uhStatusTimer = null, uhStatusKey = '', uhStatusError = false;
+    let uhClearBusy = false, uhConfirmClear = false, uhConfirmTimer = null, uhClearError = false;
     const motionThemesApi = (${createMotionThemes.toString()})();
     const FX_ICONS = ${JSON.stringify(FX_ICON_SVG)};
     ${renderFieldEditor.toString()}
@@ -2333,7 +2316,11 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       }
       if (!shown.models) closeUsageCalendar({ redraw: false });
       const common = { today: usageUi.localDay(Date.now()), language: document.body.dataset.language };
-      const views = { activity: { ...common, scale: usageScale }, models: { ...common, period: usagePeriod, anchor: usageAnchor, calendarOpen: usageCalendarOpen, showUnread: !shown.activity } };
+      const persistOn = usageHistoryPersistSupported && prefs.persistUsageHistory === true;
+      const views = {
+        activity: { ...common, scale: usageScale, persistent: persistOn, canClear: persistOn, confirmClear: persistOn && uhConfirmClear, clearError: persistOn && uhClearError },
+        models: { ...common, period: usagePeriod, anchor: usageAnchor, calendarOpen: usageCalendarOpen, showUnread: !shown.activity, persistent: persistOn, canClear: persistOn && !shown.activity, confirmClear: persistOn && !shown.activity && uhConfirmClear, clearError: persistOn && !shown.activity && uhClearError },
+      };
       for (const name of ['activity', 'models']) {
         const block = document.getElementById('usage-' + name);
         if (block.hidden === shown[name]) block.hidden = !shown[name];
@@ -2430,7 +2417,45 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         qhBusy = false;
       }
     }
+    async function clearUsageHistoryArchive() {
+      if (!usageHistoryPersistSupported || uhClearBusy) return;
+      uhClearBusy = true;
+      try {
+        const d = await (await postApi('/api/usage-history', { action: 'clear' }, AbortSignal.timeout(10000))).json();
+        if (!d || d.ok === false || d.cleared !== true) {
+          uhClearError = true;
+          renderUsage();
+          return;
+        }
+        uhClearError = false;
+        usageDueAt = 0;
+        usageData = null;
+        renderUsage();
+        if (usageTokensEnabled() && sidebarView === 'stats') void refreshUsage();
+      } catch {
+        uhClearError = true;
+        renderUsage();
+      } finally {
+        uhClearBusy = false;
+      }
+    }
     document.getElementById('usage-root').addEventListener('click', event => {
+      const uhControl = event.target?.closest?.('[data-uh-clear]');
+      const uhDs = uhControl && !uhControl.disabled ? uhControl.dataset : null;
+      if (uhDs && 'uhClear' in uhDs) {
+        if (uhConfirmClear) {
+          if (uhConfirmTimer) { clearTimeout(uhConfirmTimer); uhConfirmTimer = null; }
+          uhConfirmClear = false;
+          void clearUsageHistoryArchive();
+        } else {
+          uhClearError = false;
+          uhConfirmClear = true;
+          if (uhConfirmTimer) clearTimeout(uhConfirmTimer);
+          uhConfirmTimer = setTimeout(() => { uhConfirmTimer = null; uhConfirmClear = false; renderUsage(); }, 4000);
+          renderUsage();
+        }
+        return;
+      }
       const qhControl = event.target?.closest?.('[data-qh-window], [data-qh-pool], [data-qh-shift], [data-qh-clear]');
       const qhDs = qhControl && !qhControl.disabled ? qhControl.dataset : null;
       if (qhDs && ('qhWindow' in qhDs || 'qhPool' in qhDs || 'qhShift' in qhDs || 'qhClear' in qhDs)) {
@@ -3398,7 +3423,6 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       }
       syncCollapsedSections();
       syncSurfaceControls();
-      syncUsageHistoryClearUi();
       syncConversation();
       renderUsage();
       if (sidebarView === 'stats') replayStats();
@@ -3537,68 +3561,6 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       }
       const emptyAction = document.getElementById('sidebar-empty-action');
       if (emptyAction) emptyAction.addEventListener('click', () => selectSidebarView('settings', true));
-      const uhClearBtn = document.getElementById('setting-usage-history-clear');
-      if (uhClearBtn) {
-        uhClearBtn.addEventListener('click', () => {
-          if (!usageHistoryPersistSupported || uhClearBusy) return;
-          if (uhConfirmClear) {
-            if (uhConfirmTimer) { clearTimeout(uhConfirmTimer); uhConfirmTimer = null; }
-            uhConfirmClear = false;
-            void clearUsageHistoryArchive();
-          } else {
-            uhStatusKey = '';
-            uhStatusError = false;
-            uhConfirmClear = true;
-            if (uhConfirmTimer) clearTimeout(uhConfirmTimer);
-            uhConfirmTimer = setTimeout(() => { uhConfirmTimer = null; uhConfirmClear = false; syncUsageHistoryClearUi(); }, 4000);
-            syncUsageHistoryClearUi();
-          }
-        });
-      }
-    }
-    function syncUsageHistoryClearUi() {
-      const btn = document.getElementById('setting-usage-history-clear');
-      if (btn) {
-        btn.dataset.confirm = String(uhConfirmClear);
-        btn.disabled = uhClearBusy;
-        const key = uhConfirmClear ? 'usageHistoryClearConfirm' : 'usageHistoryClear';
-        btn.dataset.i18n = key;
-        btn.textContent = settingsLabels[key] || btn.textContent;
-      }
-      const note = document.getElementById('usage-history-clear-status');
-      if (note) {
-        note.hidden = !uhStatusKey;
-        note.dataset.error = String(uhStatusError);
-        note.textContent = uhStatusKey ? (settingsLabels[uhStatusKey] || '') : '';
-      }
-    }
-    async function clearUsageHistoryArchive() {
-      if (!usageHistoryPersistSupported || uhClearBusy) return;
-      uhClearBusy = true;
-      uhStatusKey = '';
-      uhStatusError = false;
-      syncUsageHistoryClearUi();
-      try {
-        const d = await (await postApi('/api/usage-history', { action: 'clear' }, AbortSignal.timeout(10000))).json();
-        if (!d || d.ok === false || d.cleared !== true) {
-          uhStatusKey = 'usageHistoryClearFailed';
-          uhStatusError = true;
-          return;
-        }
-        usageDueAt = 0;
-        usageData = null;
-        uhStatusKey = 'usageHistoryCleared';
-        uhStatusError = false;
-        if (uhStatusTimer) clearTimeout(uhStatusTimer);
-        uhStatusTimer = setTimeout(() => { uhStatusTimer = null; if (!uhStatusError) { uhStatusKey = ''; syncUsageHistoryClearUi(); } }, 4000);
-        if (usageTokensEnabled() && sidebarView === 'stats') void refreshUsage();
-      } catch {
-        uhStatusKey = 'usageHistoryClearFailed';
-        uhStatusError = true;
-      } finally {
-        uhClearBusy = false;
-        syncUsageHistoryClearUi();
-      }
     }
     applySettings(prefs);
     let panelLocked = false;
@@ -4981,7 +4943,6 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
           || (prefs.modelEffortPicker !== true && control.name !== 'modelEffortPicker' && fxSection.contains(control))
           || (!!optionCard && !control.closest('.setting-head > .setting-check, .setting-pair-item') && optionCard.dataset.checked === 'false')
           || (!!thresholdCard && !control.closest('.setting-head > .setting-check, .setting-pair-item') && thresholdCard.dataset.checked === 'false')
-          || (control.id === 'setting-usage-history-clear' && uhClearBusy)
           || (!!detailPop && detailPop.dataset.open === 'false');
         control.disabled = parentDisabled;
       }

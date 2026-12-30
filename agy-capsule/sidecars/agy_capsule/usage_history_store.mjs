@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path';
 
 export const USAGE_HISTORY_SCHEMA_VERSION = 1;
 const BUSY_TIMEOUT_MS = 3000;
+const CLEAR_BUSY_TIMEOUT_MS = 150;
 const CORRUPT_RE = /SQLITE_CORRUPT|SQLITE_NOTADB|file is not a database|malformed/i;
 
 const pad = value => String(value).padStart(2, '0');
@@ -337,15 +338,20 @@ export function createUsageHistoryStore({ filePath = usageHistoryPath(), now = D
         return { ok: true, cleared: true };
       }
       runWithRecovery(() => {
-        db.exec('BEGIN IMMEDIATE');
+        db.exec(`PRAGMA busy_timeout = ${CLEAR_BUSY_TIMEOUT_MS};`);
         try {
-          stmts.clearRequests.run();
-          stmts.clearStamps.run();
-          stmts.setClearToken.run(randomUUID());
-          db.exec('COMMIT');
-        } catch (error) {
-          try { db.exec('ROLLBACK'); } catch {}
-          throw error;
+          db.exec('BEGIN IMMEDIATE');
+          try {
+            stmts.clearRequests.run();
+            stmts.clearStamps.run();
+            stmts.setClearToken.run(randomUUID());
+            db.exec('COMMIT');
+          } catch (error) {
+            try { db.exec('ROLLBACK'); } catch {}
+            throw error;
+          }
+        } finally {
+          try { db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`); } catch {}
         }
       });
       writeSeq++;

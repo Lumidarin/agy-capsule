@@ -164,6 +164,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
   const wallpaper = hasComposer('readBgWallpaper') && hasRoute('/api/bg-wallpaper');
   const inputPet = hasComposer('readInputPet') && hasRoute('/api/pet-image');
   const quotaHistory = hasRoute('/api/quota-history');
+  const usageHistoryPersist = hasRoute('/api/usage-history');
   const ideMaintenance = ['check', 'install', 'repair', 'data-directory', 'updates']
     .filter(action => hasRoute('/api/ide/' + (action === 'updates' ? 'check' : action)))
     .map(action => `<button type="button" data-ide-action="${action}"${action === 'updates' ? ' aria-pressed="false"' : ''}></button>`).join('');
@@ -1730,6 +1731,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ${renderCheckCard({ id: 'setting-usage-activity', helpId: 'usage-scope', key: 'showUsageActivity', tip: 'usageSectionTip', checked: DEFAULT_SETTINGS.showUsageActivity })}
     ${renderCheckCard({ id: 'setting-model-usage', key: 'showModelUsage', checked: DEFAULT_SETTINGS.showModelUsage })}
     ${quotaHistory ? renderCheckCard({ id: 'setting-quota-history', helpId: 'quota-history-scope', key: 'showQuotaHistory', tip: 'showQuotaHistoryTip', checked: DEFAULT_SETTINGS.showQuotaHistory }) : ''}
+    ${usageHistoryPersist ? renderCheckCard({ id: 'setting-persist-usage-history', helpId: 'persist-usage-history', key: 'persistUsageHistory', tip: 'persistUsageHistoryTip', checked: DEFAULT_SETTINGS.persistUsageHistory }) : ''}
     ${renderCheckCard({ id: 'setting-usage-tooltip-delay', helpId: 'usage-tooltip-delay', key: 'usageTooltipDelay', tip: 'usageTooltipDelayTip', checked: DEFAULT_SETTINGS.usageTooltipDelay })}
 
     ${renderScopeHeader('alert', 'alertCapsuleSection', 'showAlertCapsule', 'showAlertSidebar')}
@@ -2069,6 +2071,8 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     const usageUi = (${createUsagePresentation.toString()})(presentation.formatTokens, presentation.escapeHtml);
     const quotaHistoryUi = (${createQuotaHistoryPresentation.toString()})(presentation.formatGroupTitle, presentation.escapeHtml);
     const quotaHistorySupported = ${quotaHistory};
+    const usageHistoryPersistSupported = ${usageHistoryPersist};
+    let uhClearBusy = false, uhConfirmClear = false, uhConfirmTimer = null, uhClearError = false;
     const motionThemesApi = (${createMotionThemes.toString()})();
     const FX_ICONS = ${JSON.stringify(FX_ICON_SVG)};
     ${renderFieldEditor.toString()}
@@ -2316,7 +2320,11 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       }
       if (!shown.models) closeUsageCalendar({ redraw: false });
       const common = { today: usageUi.localDay(Date.now()), language: document.body.dataset.language };
-      const views = { activity: { ...common, scale: usageScale }, models: { ...common, period: usagePeriod, anchor: usageAnchor, calendarOpen: usageCalendarOpen, showUnread: !shown.activity } };
+      const persistOn = usageHistoryPersistSupported && prefs.persistUsageHistory === true;
+      const views = {
+        activity: { ...common, scale: usageScale, persistent: persistOn, canClear: persistOn, confirmClear: persistOn && uhConfirmClear, clearError: persistOn && uhClearError },
+        models: { ...common, period: usagePeriod, anchor: usageAnchor, calendarOpen: usageCalendarOpen, showUnread: !shown.activity, persistent: persistOn, canClear: persistOn && !shown.activity, confirmClear: persistOn && !shown.activity && uhConfirmClear, clearError: persistOn && !shown.activity && uhClearError },
+      };
       for (const name of ['activity', 'models']) {
         const block = document.getElementById('usage-' + name);
         if (block.hidden === shown[name]) block.hidden = !shown[name];
@@ -2413,7 +2421,45 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         qhBusy = false;
       }
     }
+    async function clearUsageHistoryArchive() {
+      if (!usageHistoryPersistSupported || uhClearBusy) return;
+      uhClearBusy = true;
+      try {
+        const d = await (await postApi('/api/usage-history', { action: 'clear' }, AbortSignal.timeout(10000))).json();
+        if (!d || d.ok === false || d.cleared !== true) {
+          uhClearError = true;
+          renderUsage();
+          return;
+        }
+        uhClearError = false;
+        usageDueAt = 0;
+        usageData = null;
+        renderUsage();
+        if (usageTokensEnabled() && sidebarView === 'stats') void refreshUsage();
+      } catch {
+        uhClearError = true;
+        renderUsage();
+      } finally {
+        uhClearBusy = false;
+      }
+    }
     document.getElementById('usage-root').addEventListener('click', event => {
+      const uhControl = event.target?.closest?.('[data-uh-clear]');
+      const uhDs = uhControl && !uhControl.disabled ? uhControl.dataset : null;
+      if (uhDs && 'uhClear' in uhDs) {
+        if (uhConfirmClear) {
+          if (uhConfirmTimer) { clearTimeout(uhConfirmTimer); uhConfirmTimer = null; }
+          uhConfirmClear = false;
+          void clearUsageHistoryArchive();
+        } else {
+          uhClearError = false;
+          uhConfirmClear = true;
+          if (uhConfirmTimer) clearTimeout(uhConfirmTimer);
+          uhConfirmTimer = setTimeout(() => { uhConfirmTimer = null; uhConfirmClear = false; renderUsage(); }, 4000);
+          renderUsage();
+        }
+        return;
+      }
       const qhControl = event.target?.closest?.('[data-qh-window], [data-qh-pool], [data-qh-shift], [data-qh-clear]');
       const qhDs = qhControl && !qhControl.disabled ? qhControl.dataset : null;
       if (qhDs && ('qhWindow' in qhDs || 'qhPool' in qhDs || 'qhShift' in qhDs || 'qhClear' in qhDs)) {
@@ -3417,6 +3463,8 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       const usageCap = prefs.showUsageCapsule === true;
       const usageSide = prefs.showUsageSidebar === true;
       for (const k of ['showUsageActivity', 'showModelUsage', 'showQuotaHistory']) setDim(k, !usageSide);
+      const launchUsage = prefs.launchPanel === true && (prefs.launchShowUsage !== false || prefs.launchShowHeatmap !== false || prefs.launchShowModels !== false);
+      setDim('persistUsageHistory', !usageCap && !usageSide && !launchUsage);
       setDim('usageTooltipDelay', !usageCap && !usageSide);
       const alertBothOff = prefs.showAlertCapsule === false && prefs.showAlertSidebar === false;
       for (const k of ['showRequestErrors', 'showQueueWarnings']) setDim(k, alertBothOff);
@@ -3540,7 +3588,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     }
     let pendingPatch = null;
     let savedUsageTouched = false;
-    function touchesUsageSetting(patch) { return patch != null && ('showUsageActivity' in patch || 'showModelUsage' in patch || 'showQuotaHistory' in patch || 'showUsageSidebar' in patch); }
+    function touchesUsageSetting(patch) { return patch != null && ('showUsageActivity' in patch || 'showModelUsage' in patch || 'showQuotaHistory' in patch || 'showUsageSidebar' in patch || 'persistUsageHistory' in patch); }
     async function saveSettings(patch) {
         if (patch != null && !('showUsageSidebar' in patch) && (patch.showUsageActivity === true || patch.showModelUsage === true || patch.showQuotaHistory === true)) {
           patch = { ...patch, showUsageSidebar: true };

@@ -64,13 +64,14 @@ export function hasSidebarConversationConsumer(prefs) {
 export function createUsageLifecycle({ history, now = Date.now, onFirstScan = () => {} }) {
   const launch = { at: 0, data: null, sig: '', scanning: false };
   let enabled = false, generation = 0;
+  function invalidate() {
+    generation++;
+    history.clear();
+    Object.assign(launch, { at: 0, data: null, sig: '', scanning: false });
+  }
   function sync(prefs) {
     const next = hasUsageConsumers(prefs);
-    if (enabled && !next) {
-      generation++;
-      history.clear();
-      Object.assign(launch, { at: 0, data: null, sig: '', scanning: false });
-    }
+    if (enabled && !next) invalidate();
     enabled = next;
   }
   function refresh() {
@@ -90,5 +91,5 @@ export function createUsageLifecycle({ history, now = Date.now, onFirstScan = ()
       if (firstScan) onFirstScan();
     });
   }
-  return { sync, refresh, launch };
+  return { sync, refresh, invalidate, launch };
 }

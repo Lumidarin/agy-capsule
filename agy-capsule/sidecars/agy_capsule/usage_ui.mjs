@@ -5,9 +5,14 @@ export function createUsagePresentation(formatTokens, escapeHtml) {
     en: {
       usageActivity: 'Token activity',
       usageScopeTip: 'Local conversations in this product folder: uncached input, cache reads, cache writes and output. Totals include cache reads (no direct conversion to quota), exclude deleted chats and are not a bill. Days follow local time; weeks start Monday.',
+      usageScopeTipPersisted: 'Local conversations plus archived usage saved in usage-history.sqlite: uncached input, cache reads, cache writes and output. Deleting chats does not drop archived totals. Days follow local time; weeks start Monday.',
       usageDaily: 'Daily', usageWeekly: 'Weekly',
       usageToday: 'Today', usageThisWeek: 'This week', usageThisMonth: 'This month', usageAllTime: 'All time',
       usageAllTimeNote: 'Current local conversations only (deleted chats are excluded).',
+      usageAllTimeNotePersisted: 'Includes archived usage from deleted chats while Keep usage history is on.',
+      usageClear: 'Clear', usageClearConfirm: 'Confirm?',
+      usageClearTip: 'Clear archived history from deleted chats. Conversations still on disk remain counted.',
+      usageClearFailed: 'Could not clear usage history. Please check local file permissions and retry.',
       usageUncached: 'Uncached', usageCacheRead: 'Cache read', usageCacheWrite: 'Cache write', usageOutput: 'Output',
       usageLess: 'Less', usageMore: 'More', usageRequests: '{n} request(s)', usageSince: 'Since {date}',
       usageLoading: 'Reading local conversations…', usageEmpty: 'No usage recorded yet.', usageUnread: '{n} conversation file(s) could not be read.',
@@ -20,9 +25,14 @@ export function createUsagePresentation(formatTokens, escapeHtml) {
     'zh-CN': {
       usageActivity: 'Token 活动',
       usageScopeTip: '汇总当前产品目录的本机对话：非缓存输入、缓存读取、缓存写入和输出。合计包含缓存读取（与额度消耗无直接换算），不含已删对话，不等于账单。按本机时区划分日期，每周从周一开始。',
+      usageScopeTipPersisted: '汇总当前产品目录的本机对话及 usage-history.sqlite 中的归档历史：非缓存输入、缓存读取、缓存写入和输出。删除对话不会导致已归档总量减少。按本机时区划分日期，每周从周一开始。',
       usageDaily: '每日', usageWeekly: '每周',
       usageToday: '今日', usageThisWeek: '本周', usageThisMonth: '本月', usageAllTime: '累计',
       usageAllTimeNote: '仅统计现存本机对话（删除对话后数字会相应减少）。',
+      usageAllTimeNotePersisted: '已开启保留用量历史，包含已删除对话的归档统计。',
+      usageClear: '清空', usageClearConfirm: '确认清空?',
+      usageClearTip: '清空已删除对话的归档历史；磁盘上现存对话仍会计入。',
+      usageClearFailed: '清空用量历史失败，请检查本地文件权限后重试。',
       usageUncached: '非缓存输入', usageCacheRead: '缓存读取', usageCacheWrite: '缓存写入', usageOutput: '输出',
       usageLess: '少', usageMore: '多', usageRequests: '{n} 次请求', usageSince: '始于 {date}',
       usageLoading: '正在读取本机对话…', usageEmpty: '暂无用量记录。', usageUnread: '{n} 个对话文件未能读取。',
@@ -35,9 +45,14 @@ export function createUsagePresentation(formatTokens, escapeHtml) {
     'zh-TW': {
       usageActivity: 'Token 活動',
       usageScopeTip: '彙總目前產品目錄的本機對話：非快取輸入、快取讀取、快取寫入和輸出。合計包含快取讀取（與額度消耗無直接換算），不含已刪對話，不等於帳單。依本機時區劃分日期，每週從週一開始。',
+      usageScopeTipPersisted: '彙總目前產品目錄的本機對話及 usage-history.sqlite 中的封存歷史：非快取輸入、快取讀取、快取寫入和輸出。刪除對話不會導致已封存總量減少。依本機時區劃分日期，每週從週一開始。',
       usageDaily: '每日', usageWeekly: '每週',
       usageToday: '今日', usageThisWeek: '本週', usageThisMonth: '本月', usageAllTime: '累計',
       usageAllTimeNote: '僅統計現存本機對話（刪除對話後數字會相應減少）。',
+      usageAllTimeNotePersisted: '已開啟保留用量歷史，包含已刪除對話的封存統計。',
+      usageClear: '清空', usageClearConfirm: '確認清空?',
+      usageClearTip: '清空已刪除對話的封存歷史；磁碟上現存對話仍會計入。',
+      usageClearFailed: '清空用量歷史失敗，請檢查本機檔案權限後重試。',
       usageUncached: '非快取輸入', usageCacheRead: '快取讀取', usageCacheWrite: '快取寫入', usageOutput: '輸出',
       usageLess: '少', usageMore: '多', usageRequests: '{n} 次請求', usageSince: '始於 {date}',
       usageLoading: '正在讀取本機對話…', usageEmpty: '尚無用量記錄。', usageUnread: '{n} 個對話檔案未能讀取。',
@@ -144,12 +159,16 @@ export function createUsagePresentation(formatTokens, escapeHtml) {
     for (const column of columns) for (const cell of column.cells) cell.level = heatLevel(cell.tokens, max);
     return { scale: scale === 'week' ? 'week' : 'day', columns };
   }
-  function activityHtml(data, { today = localDay(), scale = 'day', language = 'en', titleControl = '' } = {}) {
+  function activityHtml(data, { today = localDay(), scale = 'day', language = 'en', titleControl = '', canClear = false, confirmClear = false, clearError = false, persistent = false } = {}) {
     const t = dictionaries[language] || dictionaries.en;
-    const title = `<span class="usage-title"${tipAttr({ prose: t.usageScopeTip })}>${escapeHtml(t.usageActivity)}</span>`;
-    const head = `<div class="usage-head">${titleControl || title}<span class="usage-seg" role="group">`
+    const scopeTip = persistent ? t.usageScopeTipPersisted : t.usageScopeTip;
+    const title = `<span class="usage-title"${tipAttr({ prose: scopeTip })}>${escapeHtml(t.usageActivity)}</span>`;
+    const clearBtn = canClear ? `<button type="button" class="qh-clear-btn"${confirmClear ? ' data-qh-confirm="true"' : ''} data-uh-clear${tipAttr({ prose: t.usageClearTip })}>${escapeHtml(confirmClear ? t.usageClearConfirm : t.usageClear)}</button>` : '';
+    const seg = '<span class="usage-seg" role="group">'
       + [['day', t.usageDaily], ['week', t.usageWeekly]].map(([value, label]) => `<button type="button" data-usage-scale="${value}" aria-pressed="${value === scale}">${escapeHtml(label)}</button>`).join('')
-      + '</span></div>';
+      + '</span>';
+    const head = `<div class="usage-head">${titleControl || title}${clearBtn ? `<span class="qh-head-actions">${clearBtn}${seg}</span>` : seg}</div>`
+      + (clearError ? `<div class="usage-note qh-clear-error" role="alert">${escapeHtml(t.usageClearFailed)}</div>` : '');
     if (!data) return head + `<div class="usage-note">${escapeHtml(t.usageLoading)}</div>`;
     // Totals are incomplete while a conversation could not be read; say so instead of hiding it.
     const unread = data.unread > 0 ? `<div class="usage-note">${escapeHtml(t.usageUnread.replace('{n}', exact(data.unread)))}</div>` : '';
@@ -176,8 +195,9 @@ export function createUsagePresentation(formatTokens, escapeHtml) {
     const cell = item => (item.future ? '<i class="usage-cell" data-future></i>'
       : `<i class="usage-cell" data-level="${item.level}"${tipAttr(cellTip(item))}></i>`);
     const since = [totals.since && t.usageSince.replace('{date}', totals.since), requestsText(totals.requests, t)].filter(Boolean).join(' · ');
+    const allTimeNote = persistent ? t.usageAllTimeNotePersisted : t.usageAllTimeNote;
     return head
-      + `<div class="usage-totals">${total('usageToday', totals.today, totals.parts.today)}${total('usageThisWeek', totals.week, totals.parts.week)}${total('usageThisMonth', totals.month, totals.parts.month)}${total('usageAllTime', totals.all, totals.parts.all, t.usageAllTimeNote)}</div>`
+      + `<div class="usage-totals">${total('usageToday', totals.today, totals.parts.today)}${total('usageThisWeek', totals.week, totals.parts.week)}${total('usageThisMonth', totals.month, totals.parts.month)}${total('usageAllTime', totals.all, totals.parts.all, allTimeNote)}</div>`
       + `<div class="usage-heat" data-scale="${view.scale}" role="img" aria-label="${escapeHtml(t.usageActivity)}">`
       + view.columns.map(column => `<div class="usage-heat-col">${column.month ? `<span class="usage-heat-month">${escapeHtml(monthName.format(toDate(column.month + '-01')))}</span>` : ''}${column.cells.map(cell).join('')}</div>`).join('')
       + '</div>'
@@ -375,12 +395,16 @@ export function createUsagePresentation(formatTokens, escapeHtml) {
       newer,
     };
   }
-  function modelsHtml(data, { today = localDay(), period = 'day', shift = 0, anchor = null, calendarOpen = false, language = 'en', showUnread = true } = {}) {
+  function modelsHtml(data, { today = localDay(), period = 'day', shift = 0, anchor = null, calendarOpen = false, language = 'en', showUnread = true, canClear = false, confirmClear = false, clearError = false, persistent = false } = {}) {
     const unit = SPANS[period] ? period : 'day';
     const t = dictionaries[language] || dictionaries.en;
-    const head = `<div class="usage-head"><span class="usage-title"${tipAttr({ prose: t.usageScopeTip })}>${escapeHtml(t.usageByModel)}</span><span class="usage-seg" role="group">`
+    const scopeTip = persistent ? t.usageScopeTipPersisted : t.usageScopeTip;
+    const clearBtn = canClear ? `<button type="button" class="qh-clear-btn"${confirmClear ? ' data-qh-confirm="true"' : ''} data-uh-clear${tipAttr({ prose: t.usageClearTip })}>${escapeHtml(confirmClear ? t.usageClearConfirm : t.usageClear)}</button>` : '';
+    const seg = '<span class="usage-seg" role="group">'
       + [['day', t.usageDay], ['week', t.usageWeek], ['month', t.usageMonth]].map(([value, label]) => `<button type="button" data-usage-period="${value}" aria-pressed="${value === unit}">${escapeHtml(label)}</button>`).join('')
-      + '</span></div>';
+      + '</span>';
+    const head = `<div class="usage-head"><span class="usage-title"${tipAttr({ prose: scopeTip })}>${escapeHtml(t.usageByModel)}</span>${clearBtn ? `<span class="qh-head-actions">${clearBtn}${seg}</span>` : seg}</div>`
+      + (clearError ? `<div class="usage-note qh-clear-error" role="alert">${escapeHtml(t.usageClearFailed)}</div>` : '');
     const note = text => `<div class="usage-note">${escapeHtml(text)}</div>`;
     if (!data) return head + note(t.usageLoading);
     const unread = showUnread && data.unread > 0 ? note(t.usageUnread.replace('{n}', exact(data.unread))) : '';

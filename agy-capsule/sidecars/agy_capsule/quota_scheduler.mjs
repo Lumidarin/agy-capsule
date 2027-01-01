@@ -34,7 +34,7 @@ export function classifyQuotaFailure(input = {}) {
 // - Cancels pending timers immediately when inactive (hidden/blurred); schedules nothing while inactive.
 // - Focus/visible return triggers 1 fetch if >= 30s since last success, otherwise resumes fallback timer.
 // - Single in-flight lock; 1s debounce on rapid triggers; 1.5s-2.5s delay on completion hooks.
-// - 403/429 pauses polling for 15m. Retry missing CLI or sign-in every 15s; other errors back off 2m -> 5m -> 10m.
+// - 403/429 pauses polling for 15m. CLI retries missing/login every 15s, other CLI errors start at 30s.
 export function createQuotaScheduler(options = {}) {
   const fetcher = options.fetcher;
   const now = options.now || Date.now;
@@ -144,6 +144,16 @@ export function createQuotaScheduler(options = {}) {
     if (!force && isPaused()) return null;
     if (inFlight) return inFlight;
 
+    // A completion timer can fire just after a slow CLI query finishes.
+    if (reason === 'completion' && options.isCli?.()) {
+      if (consecutiveErrors > 0) return null; // Keep the scheduled retry.
+      const remaining = lastSuccessAt + minIntervalMs - now();
+      if (lastSuccessAt && remaining > 0) {
+        scheduleFallback(remaining);
+        return null;
+      }
+    }
+
     clearPollTimer();
     clearTriggerTimer();
 
@@ -187,9 +197,9 @@ export function createQuotaScheduler(options = {}) {
       }
 
       consecutiveErrors += 1;
-      const stepIdx = Math.min(consecutiveErrors - 1, errorBackoffStepsMs.length - 1);
+      const steps = result?.reason?.startsWith('cli_') ? [30_000, ...errorBackoffStepsMs] : errorBackoffStepsMs;
       const awaitingCli = result?.reason === 'cli_missing' || result?.reason === 'cli_auth';
-      const backoffMs = awaitingCli ? 15_000 : errorBackoffStepsMs[stepIdx];
+      const backoffMs = awaitingCli ? 15_000 : steps[Math.min(consecutiveErrors - 1, steps.length - 1)];
       nextDueAt = ts + backoffMs;
       if (active) scheduleFallback(backoffMs);
       emitUpdate();

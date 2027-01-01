@@ -7,7 +7,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 195;
+export const PANEL_VERSION = 196;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -4572,7 +4572,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       }
       let html = staleNote
         ? cliError
-          ? '<small style="line-height:1.55;white-space:pre-line">' + presentation.quotaRetryMarkup(staleNote, prefs) + '</small>'
+          ? '<small style="line-height:1.55;white-space:pre-line">' + presentation.quotaRetryMarkup(staleNote, prefs, cliError) + '</small>'
           : (paused
             ? '<small data-quota-retry="1" style="cursor:pointer" title="Click to retry">' + presentation.escapeHtml(staleNote) + '</small>'
             : '<small>' + presentation.escapeHtml(staleNote) + '</small>')
@@ -4608,6 +4608,9 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
       };
       syncQuotaMidWidth();
       const retryEl = root.querySelector('[data-quota-retry]');
+      root.querySelector('[data-quota-pick]')?.addEventListener('click', () => {
+        void postApi('/api/quota/pick', {}, AbortSignal.timeout(4000)).catch(() => {});
+      });
       if (retryEl) {
         retryEl.addEventListener('click', () => {
           void postApi('/api/quota/refresh', {}, AbortSignal.timeout(4000)).catch(() => {});

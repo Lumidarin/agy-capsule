@@ -796,9 +796,13 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     const activeFraction = weeklyBucket && Math.round(weeklyBucket.remainingFraction * 100) <= 0 ? 0 : activeBucket?.remainingFraction;
     return activeBucket ? quotaColor(activeFraction) : 'var(--muted-foreground, #8e8e93)';
   }
-  function quotaRetryMarkup(note, prefs) {
+  function quotaRetryMarkup(note, prefs, reason) {
     const retry = (dictionaries[prefs?.language] || dictionaries.en).quotaRetry;
-    return escapeHtml(note).replace(retry, '<button type="button" data-quota-retry="1" style="color:inherit;font:inherit;text-decoration:underline;cursor:pointer;background:none;border:0;padding:0">' + retry + '</button>');
+    const html = escapeHtml(note).replace('agy login', '<span style="white-space:nowrap">agy login</span>').replace(retry, '<button type="button" data-quota-retry="1" style="color:inherit;font:inherit;text-decoration:underline;cursor:pointer;background:none;border:0;padding:0">' + retry + '</button>');
+    if (reason !== 'cli_missing' && reason !== 'cli_picker') return html;
+    const label = prefs?.language === 'zh-CN' ? '手动指定路径' : prefs?.language === 'zh-TW' ? '手動指定路徑' : 'Choose agy path';
+    const button = '<button type="button" data-quota-pick style="display:flex;align-items:center;gap:5px;margin:7px 0;padding:4px 9px;color:inherit;font:inherit;font-weight:500;line-height:1.5;cursor:pointer;border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:6px;background:color-mix(in srgb,currentColor 6%,transparent)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 18V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 20l3-10h17l-3 10Z"/></svg>' + label + '</button>';
+    return html.includes('\n') ? html.replace('\n', button) : html + button;
   }
   function quotaStaleNote(at, prefs = {}, paused = false, cliError = null) {
     const lang = prefs?.language || 'en';
@@ -807,10 +811,12 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       ? (lang.startsWith('zh') ? '上次更新 ' : 'Last updated ') + new Date(at).toLocaleTimeString(lang, { hour12: false })
       : '';
     const cliNotes = {
+      cli_picker: ['Could not select agy. Choose the agy executable or set AGY_CLI_PATH.', '选择失败。请选择 agy.exe（macOS 或 Linux 请选择 agy），或设置 AGY_CLI_PATH。', '選取失敗。請選取 agy.exe（macOS 或 Linux 請選取 agy），或設定 AGY_CLI_PATH。'],
+      cli_path: ['Set AGY_CLI_PATH to the absolute path of the agy executable.', '请将 AGY_CLI_PATH 设为可运行的 agy 文件的绝对路径。', '請將 AGY_CLI_PATH 設為可執行的 agy 檔案的絕對路徑。'],
       cli_missing: [
-        'Cannot fetch quota because the official command line tool was not found. Install it and run agy login in a terminal, then click Retry. To skip installation, choose Settings → Quota source → Desktop direct.\nOlder versions used Desktop direct. Google has clarified that polling this private interface for quota violates the terms of service. We switched to the official command line to reduce the risk of losing access to Antigravity.',
-        '未找到官方命令行工具，无法获取额度。安装后，在终端运行 agy login 登录，然后点击重试。也可在插件「设置 → 额度来源」选择「桌面版直连」，无需额外安装。\n旧版本使用桌面版直连。Google 已明确表示，这种查询方式违反服务条款。为降低你的 Antigravity 使用权限被暂停的风险，我们改用了官方命令行。',
-        '找不到官方命令列工具，無法取得額度。安裝後，在終端機執行 agy login 登入，然後點擊重試。也可在外掛「設定 → 額度來源」選擇「桌面版直連」，無需額外安裝。\n舊版本使用桌面版直連。Google 已明確表示，這種查詢方式違反服務條款。為降低你的 Antigravity 使用權限遭暫停的風險，我們改用了官方命令列。',
+        'Cannot fetch quota. The official command line tool was not found. Install it, run agy login, then click Retry. Already installed?\nYou can also select Settings → Quota source → Desktop direct. Google says this violates the terms of service and may result in suspension.',
+        '未找到官方命令行工具，无法获取额度。安装后运行 agy login 登录，再点重试。已安装但未识别？\n也可在「设置 → 额度来源」选择「桌面版直连」。Google 已明确此方式违反服务条款，可能导致账号被暂停使用。',
+        '找不到官方命令列工具，無法取得額度。安裝後執行 agy login 登入，再點重試。已安裝但未辨識？\n也可在「設定 → 額度來源」選取「桌面版直連」。Google 已明確表示此方式違反服務條款，可能導致帳號遭停用。',
       ],
       cli_auth: ['Run agy login to sign in, then click Retry.', '官方命令行尚未登录，请在终端运行 agy login 登录，然后点击重试。', '官方命令列尚未登入，請在終端機執行 agy login 登入，然後點擊重試。'],
       cli_timeout: ['Quota request timed out. Retry.', '额度查询超时，请重试。', '額度查詢逾時，請重試。'],
@@ -1169,7 +1175,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 117, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
+  return { version: 118, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
 }
 
-export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 117) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;
+export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 118) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

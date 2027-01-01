@@ -1026,8 +1026,8 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .dk-q-pct { justify-self: end; }
         #deck-metrics-strip .dk-q-meter { min-width: 24px; height: 4px; border-radius: 99px; overflow: hidden; background: rgba(142,142,147,.24); }
         #deck-metrics-strip .dk-q-meter > span { display: block; height: 100%; border-radius: inherit; }
-        #deck-metrics-strip .dk-q-active { display: inline-block; width: 0; height: 4px; flex-shrink: 0; border-radius: 50%; background: currentColor; margin-left: 0; vertical-align: middle; align-self: center; opacity: 0; transform: scale(.5); transition: opacity .2s ease, transform .2s ease, width .2s ease, margin-left .2s ease; }
-        #deck-metrics-strip[data-highlight-active-model="true"] .dk-q-group[data-active="true"] .dk-q-active { width: 4px; margin-left: 4px; opacity: 1; transform: scale(1); }
+        #deck-metrics-strip .dk-q-active { display: none; width: 4px; height: 4px; flex-shrink: 0; border-radius: 50%; background: currentColor; margin-left: 4px; vertical-align: middle; align-self: center; }
+        #deck-metrics-strip[data-highlight-active-model="true"] .dk-q-group[data-active="true"] .dk-q-active { display: inline-block; }
         /* Shared spacing rules; indicator and marker are independent. */
         #deck-metrics-strip .dk-list { row-gap: var(--agy-row-gap); }
         #deck-metrics-strip .dk-cache-bar { padding-bottom: var(--agy-section-gap); margin-bottom: var(--agy-section-gap); }
@@ -2715,8 +2715,14 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
 
   // Update Quota Popover HTML
   const quotaPop = root.querySelector('[data-el="quotaPop"]');
-  if (quotaPop && quotaPop.innerHTML !== d.quotaHtml) {
+  // applyModelQuota mutates data-active, so live innerHTML differs from the template.
+  if (quotaPop && quotaPop._quotaHtml !== d.quotaHtml) {
     quotaPop.innerHTML = d.quotaHtml;
+    quotaPop._quotaHtml = d.quotaHtml;
+    quotaPop.querySelector('[data-quota-pick]')?.addEventListener('click', event => {
+      event.stopPropagation();
+      window.__agyCapsuleQuotaPick?.();
+    });
     quotaPop.querySelector('[data-quota-retry]')?.addEventListener('click', event => {
       event.stopPropagation();
       window.__agyCapsuleQuotaManualRefresh?.();
@@ -2777,7 +2783,7 @@ function toView(d) {
   }
   const staleNote = quotaStaleNote(d.quotaStaleAt, d.prefs, d.quotaPaused === true, d.quotaCliError);
   if (staleNote) quotaHtml += d.quotaCliError
-    ? '<small class="dk-cli-note">' + quotaRetryMarkup(staleNote, d.prefs) + '</small>'
+    ? '<small class="dk-cli-note">' + quotaRetryMarkup(staleNote, d.prefs, d.quotaCliError) + '</small>'
     : '<small>' + escapeHtml(staleNote) + '</small>';
   for (const g of quotaGroups) {
     quotaHtml += '<div class="dk-q-group" data-pool="' + escapeHtml(g.rawName) + '">';
@@ -2941,6 +2947,9 @@ function installRuntime(owner, hash, vscodeSidebar) {
   let pendingUpdateActionRev = 0;
   let disposed = false;
   let manualQuotaRefreshSeq = 0;
+  let quotaPickSeq = 0;
+  const requestQuotaPick = () => { quotaPickSeq++; };
+  window.__agyCapsuleQuotaPick = requestQuotaPick;
   let activeQuotaEntry = null;
   let hostWindowFocused = false;
   // In VS Code, clicking the editor or dragging the sidebar sash moves focus
@@ -3254,6 +3263,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
         quotaVisible: panes.some(p => p.footer?.querySelector(':scope > [data-agy-capsule-main]')?.shadowRoot
           ?.querySelector('[data-el="grpQuota"] .dk-pill[aria-expanded="true"]')),
         manualQuotaRefreshSeq,
+        quotaPickSeq,
         modelConversationId: primaryMeta.modelConversationId,
         modelFamilies: primaryMeta.modelFamilies,
         effortSync,
@@ -3404,6 +3414,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
       window.removeEventListener?.('blur', onPageActivityChange);
       window.removeEventListener?.('focus', onPageActivityChange);
       composerQuotaScheduler.dispose();
+      if (window.__agyCapsuleQuotaPick === requestQuotaPick) delete window.__agyCapsuleQuotaPick;
       if (window.__agyCapsuleQuotaManualRefresh === triggerManualQuotaRefresh) {
         delete window.__agyCapsuleQuotaManualRefresh;
       }
@@ -3744,6 +3755,10 @@ export function startDeckInjector(inspect, options = {}) {
           if (state.pageActive === true) anyPageActive = true;
           if (state.pageActive && state.hasFooter) options.onResetActivity?.(state.quotaVisible);
           const refreshSeq = Number(state.manualQuotaRefreshSeq) || 0;
+          if (state.quotaPickSeq > (entry.lastQuotaPickSeq || 0)) {
+            entry.lastQuotaPickSeq = state.quotaPickSeq;
+            options.onPickQuotaCli?.();
+          }
           if (refreshSeq > (entry.lastManualQuotaRefreshSeq || 0)) {
             entry.lastManualQuotaRefreshSeq = refreshSeq;
             try { options.onManualQuotaRefresh?.(); } catch {}

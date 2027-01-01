@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { win32 } from 'node:path';
+import { homedir } from 'node:os';
+import { posix, win32 } from 'node:path';
 import { classifyQuotaFailure } from './quota_scheduler.mjs';
 
 function parseRemainingFraction(bucket) {
@@ -69,19 +70,39 @@ function cliFailure({ err, stderr, body } = {}) {
   return { ok: false, kind, reason };
 }
 
-export function loadQuotaFromCli({ env = process.env, timeout = 15_000, execFileImpl = execFile,
-  platform = process.platform, existsSyncImpl = existsSync } = {}) {
+export function loadQuotaFromCli({ env = process.env, timeout = 30_000, execFileImpl = execFile,
+  platform = process.platform, existsSyncImpl = existsSync, selectedPath = '' } = {}) {
   return new Promise(resolve => {
-    const localAppData = env.LOCALAPPDATA || env.LocalAppData;
-    const installed = platform === 'win32' && typeof localAppData === 'string' && win32.isAbsolute(localAppData)
-      ? win32.join(localAppData, 'agy', 'bin', 'agy.exe') : null;
+    const windows = platform === 'win32';
+    const path = windows ? win32 : posix;
+    const read = name => env[name] ?? (windows ? env[Object.keys(env).find(k => k.toUpperCase() === name)] : undefined);
+    const custom = read('AGY_CLI_PATH')?.trim();
+    const invalidPath = { ok: false, kind: 'transient', reason: 'cli_path' };
+    const candidates = [];
+    if (custom) {
+      if (!path.isAbsolute(custom) || /[\x00-\x1f]/.test(custom) ||
+          (windows && !/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(custom))) return resolve(invalidPath);
+    } else {
+      const home = read(windows ? 'USERPROFILE' : 'HOME') || homedir();
+      if (windows) {
+        const local = read('LOCALAPPDATA');
+        if (local && path.isAbsolute(local)) candidates.push(path.join(local, 'agy', 'bin', 'agy.exe'));
+        if (path.isAbsolute(home)) candidates.push(path.join(home, '.gemini', 'bin', 'agy.exe'));
+      } else {
+        if (path.isAbsolute(home)) candidates.push(path.join(home, '.local/bin/agy'), path.join(home, '.gemini/bin/agy'));
+        if (platform === 'darwin') candidates.push('/opt/homebrew/bin/agy');
+        candidates.push('/usr/local/bin/agy');
+      }
+    }
     const run = file => {
       const callback = (err, stdout, stderr) => {
         if (err) {
-          // Official Windows installer path: the host may have inherited an older PATH.
-          if (err.code === 'ENOENT' && file === 'agy' && installed && existsSyncImpl(installed)) {
-            run(installed);
-            return;
+          if (custom && ['ENOENT', 'EACCES', 'ENOTDIR', 'EPERM'].includes(err.code)) return resolve(invalidPath);
+          if (err.code === 'ENOENT') {
+            while (candidates.length) {
+              const next = candidates.shift();
+              if (existsSyncImpl(next)) return run(next);
+            }
           }
           resolve(cliFailure({ err, stderr }));
           return;
@@ -113,6 +134,6 @@ export function loadQuotaFromCli({ env = process.env, timeout = 15_000, execFile
           callback);
       } catch (err) { callback(err, '', ''); }
     };
-    run('agy');
+    run(custom || selectedPath || 'agy');
   });
 }

@@ -30,6 +30,7 @@ import { CURRENT_VERSION, RELEASES_URL, VERSION_ROUTE, createVersionChecker } fr
 import { createPluginUpdater, UPDATE_ROUTE } from './version_update.mjs';
 import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
 import { loadQuotaFromCli } from './quota_cli.mjs';
+import { pickCliPath, savedCliPath } from './quota_picker.mjs';
 import { createQuotaExporter } from './quota_export.mjs';
 import { createQuotaHistory, hashAccountKey } from './quota_history.mjs';
 import { createResetFeed } from './gemini_resets.mjs';
@@ -239,7 +240,7 @@ async function loadQuotaOnce() {
   let cloudPaygo = false;
 
   if (source === 'cli') {
-    const cliResult = await loadQuotaFromCli();
+    const cliResult = await loadQuotaFromCli({ selectedPath: savedCliPath() });
     if (isSuperseded()) return supersededResult();
     if (!cliResult.ok) {
       const reason = cliResult.kind === 'rate_limited' ? null : cliResult.reason || 'cli_failed';
@@ -340,8 +341,30 @@ async function loadQuotaOnce() {
 
 const quotaScheduler = createQuotaScheduler({
   fetcher: loadQuotaOnce,
+  isCli: () => settingsStore.read().quotaSource === 'cli',
   initialActive: false,
 });
+
+function refreshQuotaSource() {
+  pendingQuotaSourceRefresh = quotaScheduler.getState().inFlight;
+  if (!pendingQuotaSourceRefresh) quotaScheduler.requestManualRefresh();
+}
+
+let pickingCli = false;
+async function chooseQuotaCli() {
+  if (pickingCli || !['cli_missing', 'cli_picker'].includes(quotaCliError)) return;
+  pickingCli = true;
+  try {
+    if (await pickCliPath() && settingsStore.read().quotaSource === 'cli') {
+      quotaSourceEpoch++;
+      refreshQuotaSource();
+    }
+  } catch {
+    if (quotaCliError === 'cli_missing') quotaCliError = 'cli_picker';
+  } finally {
+    pickingCli = false;
+  }
+}
 
 function isSidebarActive() {
   return sidebarLastSeenAt > 0 && Date.now() - sidebarLastSeenAt < SIDEBAR_ACTIVE_TTL_MS;
@@ -973,6 +996,10 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     quotaScheduler.requestManualRefresh();
     return { ok: true };
   }, 'POST');
+  app.api('/api/quota/pick', () => {
+    void chooseQuotaCli();
+    return { ok: true };
+  }, 'POST');
   app.api('/api/usage', (data) => inspectUsage(settingsStore.read(), data?.conversationId ?? app.config?.conversationId ?? ''), 'POST');
   app.api('/api/settings', (data) => {
     const prevPrefs = settingsStore.read();
@@ -1006,13 +1033,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     if (wasPersistUsage !== (prefs.persistUsageHistory === true)) usageLifecycle.invalidate();
     usageLifecycle.sync(prefs);
     syncQuotaActivity();
-    if (quotaSourceChanged && quotaManaged) {
-      if (quotaScheduler.getState().inFlight) pendingQuotaSourceRefresh = true;
-      else {
-        pendingQuotaSourceRefresh = false;
-        quotaScheduler.requestManualRefresh();
-      }
-    }
+    if (quotaSourceChanged && quotaManaged) refreshQuotaSource();
     desktopPet?.sync();
     void sshBridge?.sync?.();
     void deckInjector?.tick?.();
@@ -1063,6 +1084,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
       if (resetFeedEnabled()) void resetFeed.refresh({ visible });
     },
     onManualQuotaRefresh: () => quotaScheduler.requestManualRefresh(),
+    onPickQuotaCli: chooseQuotaCli,
     onEffortSettingsPatch: patch => settingsStore.update(patch),
     onInputPetSettingsPatch: patch => settingsStore.update(patch),
     onBubbleColorPatch: patches => bubbleColorStore.applyPatches(patches),

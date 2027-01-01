@@ -97,6 +97,7 @@ public static class AgyPetNative {
     [DllImport("user32.dll")] public static extern bool GetClipCursor(out RECT lpRect);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
     [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
@@ -149,9 +150,9 @@ public static class AgyPetNative {
         return a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top;
     }
 
-    public static bool IsCursorHidden(int cursorFlags) {
+    public static bool IsCursorHidden(int cursorFlags, bool sameMonitor, bool cursorOnPetMonitor) {
         // 0 = hidden (3D game camera/control mode); 1 = CURSOR_SHOWING; 2 = CURSOR_SUPPRESSED (touch/pen).
-        return cursorFlags == 0;
+        return cursorFlags == 0 && (sameMonitor || cursorOnPetMonitor);
     }
 
     public static bool IsCursorClipped(RECT clip, int virtualWidth, int virtualHeight, RECT petRect, bool sameMonitor) {
@@ -159,7 +160,6 @@ public static class AgyPetNative {
         int ch = clip.Bottom - clip.Top;
         if (virtualWidth <= 0 || virtualHeight <= 0 || cw <= 0 || ch <= 0) return false;
         if (cw >= virtualWidth - 8 && ch >= virtualHeight - 8) return false;
-        if (cw <= 64 && ch <= 64) return true;
         return sameMonitor || RectsIntersect(clip, petRect);
     }
 
@@ -181,17 +181,18 @@ public static class AgyPetNative {
         string fgClass = ReadClass(fg);
         if (IsShellWindowClass(fgClass)) return false;
 
-        // 1. Game / 3D control mode hiding the OS mouse cursor (covers fullscreen, borderless, and windowed games).
-        var ci = new CURSORINFO { cbSize = Marshal.SizeOf(typeof(CURSORINFO)) };
-        if (GetCursorInfo(ref ci) && IsCursorHidden(ci.flags)) {
-            return true;
-        }
-
         IntPtr petMon = MonitorFromWindow(petHwnd, MONITOR_DEFAULTTONEAREST);
         IntPtr fgMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
         bool sameMonitor = petMon != IntPtr.Zero && petMon == fgMon;
 
-        // 2. Game confining the mouse cursor (e.g. 1x1 center lock or confined game window).
+        // 1. Game / 3D control mode hiding the OS mouse cursor on the pet's monitor (covers fullscreen, borderless, and windowed games).
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf(typeof(CURSORINFO)) };
+        if (GetCursorInfo(ref ci)) {
+            bool cursorOnPetMon = petMon != IntPtr.Zero && MonitorFromPoint(ci.ptScreenPos, MONITOR_DEFAULTTONEAREST) == petMon;
+            if (IsCursorHidden(ci.flags, sameMonitor, cursorOnPetMon)) return true;
+        }
+
+        // 2. Game confining the mouse cursor on the pet's monitor or overlapping the pet's bounds.
         RECT clip;
         if (GetClipCursor(out clip)) {
             RECT petRect;

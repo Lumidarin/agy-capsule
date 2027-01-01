@@ -465,11 +465,14 @@ test('Windows desktop pet enables click-through for fullscreen/game windows and 
       autoHideQunsBusy = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $mon, $true, 2)
       shellProgman = [AgyPetNative]::IsShellWindowClass('Progman')
       shellGame = [AgyPetNative]::IsShellWindowClass('UnityWndClass')
-      cursorHidden = [AgyPetNative]::IsCursorHidden(0)
-      cursorShowing = [AgyPetNative]::IsCursorHidden(1)
-      cursorTouchSuppressed = [AgyPetNative]::IsCursorHidden(2)
+      cursorHiddenSameMon = [AgyPetNative]::IsCursorHidden(0, $true, $false)
+      cursorHiddenOnPetMon = [AgyPetNative]::IsCursorHidden(0, $false, $true)
+      cursorHiddenOtherMon = [AgyPetNative]::IsCursorHidden(0, $false, $false)
+      cursorShowing = [AgyPetNative]::IsCursorHidden(1, $true, $true)
+      cursorTouchSuppressed = [AgyPetNative]::IsCursorHidden(2, $true, $true)
       clipUnconfined = [AgyPetNative]::IsCursorClipped($clipFull, 2560, 1600, $petR, $true)
-      clipCenterLock = [AgyPetNative]::IsCursorClipped($clipCenter, 2560, 1600, $petR, $false)
+      clipCenterLockSameMon = [AgyPetNative]::IsCursorClipped($clipCenter, 2560, 1600, $petR, $true)
+      clipCenterLockOtherMon = [AgyPetNative]::IsCursorClipped($clipCenter, 4480, 1600, $petR, $false)
       clipOtherMonitor = [AgyPetNative]::IsCursorClipped($clipOtherMon, 4480, 1600, $petR, $false)
       clipSameMonitorWin = [AgyPetNative]::IsCursorClipped($clipSameWin, 2560, 1600, $petR, $true)
       onOk = $onOk
@@ -498,11 +501,14 @@ test('Windows desktop pet enables click-through for fullscreen/game windows and 
     autoHideQunsBusy: true,
     shellProgman: true,
     shellGame: false,
-    cursorHidden: true,
+    cursorHiddenSameMon: true,
+    cursorHiddenOnPetMon: true,
+    cursorHiddenOtherMon: false,
     cursorShowing: false,
     cursorTouchSuppressed: false,
     clipUnconfined: false,
-    clipCenterLock: true,
+    clipCenterLockSameMon: true,
+    clipCenterLockOtherMon: false,
     clipOtherMonitor: false,
     clipSameMonitorWin: true,
     onOk: true,

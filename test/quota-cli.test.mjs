@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadQuotaFromCli, normalizeCliQuotaGroups } from '../agy-capsule/sidecars/agy_capsule/quota_cli.mjs';
 import { buildQuotaExport } from '../agy-capsule/sidecars/agy_capsule/quota_export.mjs';
 import { extractQuotaSample } from '../agy-capsule/sidecars/agy_capsule/quota_history.mjs';
+import { toView } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
+import { buildLaunchView } from '../agy-capsule/sidecars/agy_capsule/launch_panel.mjs';
+import { createPresentation } from '../agy-capsule/sidecars/agy_capsule/ui.mjs';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../agy-capsule/sidecars/agy_capsule/settings.mjs';
 
 test('settings default quotaSource to cli and allow rpc', () => {
@@ -105,6 +113,7 @@ test('loadQuotaFromCli handles success, ENOENT, rate limit, and bad JSON', async
   });
   assert.equal(missingRes.ok, false);
   assert.equal(missingRes.kind, 'transient');
+  assert.equal(missingRes.reason, 'cli_missing');
 
   const rateRes = await loadQuotaFromCli({
     execFileImpl(_file, _args, _opts, cb) {
@@ -121,6 +130,7 @@ test('loadQuotaFromCli handles success, ENOENT, rate limit, and bad JSON', async
   });
   assert.equal(badJsonRes.ok, false);
   assert.equal(badJsonRes.kind, 'transient');
+  assert.equal(badJsonRes.reason, 'cli_output');
 
   const statusErrRes = await loadQuotaFromCli({
     execFileImpl(_file, _args, _opts, cb) {
@@ -143,4 +153,98 @@ test('loadQuotaFromCli handles success, ENOENT, rate limit, and bad JSON', async
     }),
     null,
   );
+});
+
+test('missing PATH entry retries the official Windows executable without shell or RPC', async () => {
+  const calls = [];
+  const installed = String.raw`C:\Users\tester\AppData\Local\agy\bin\agy.exe`;
+  const env = { LOCALAPPDATA: String.raw`C:\Users\tester\AppData\Local` };
+  const result = await loadQuotaFromCli({
+    platform: 'win32', env,
+    existsSyncImpl: path => path === installed,
+    execFileImpl(file, args, opts, cb) {
+      calls.push(file);
+      assert.deepEqual(args, ['usage', '--json']);
+      assert.equal(opts.shell, undefined);
+      if (file === 'agy') cb(Object.assign(new Error('not found'), { code: 'ENOENT' }));
+      else cb(null, '\uFEFF' + JSON.stringify({ status: 'SUCCESS', command: { data: { groups: [] } } }));
+    },
+  });
+  assert.deepEqual(calls, ['agy', installed]);
+  assert.deepEqual(result, { ok: true, quotaGroups: [] });
+});
+
+test('missing installation and CLI failures expose bounded codes without leaking stderr', async () => {
+  let attempts = 0;
+  const missing = await loadQuotaFromCli({
+    platform: 'win32', env: { LOCALAPPDATA: String.raw`C:\Missing` },
+    existsSyncImpl: () => false,
+    execFileImpl(_file, _args, _opts, cb) {
+      attempts++;
+      cb(Object.assign(new Error('not found'), { code: 'ENOENT' }), '', 'private account data');
+    },
+  });
+  assert.equal(attempts, 1);
+  assert.deepEqual(missing, { ok: false, kind: 'transient', reason: 'cli_missing' });
+  for (const [err, stderr, reason] of [
+    [new Error('failed'), 'Please sign in first', 'cli_auth'],
+    [new Error('failed'), 'HTTP 401', 'cli_auth'],
+    [Object.assign(new Error('timeout'), { killed: true }), '', 'cli_timeout'],
+    [new Error('failed'), 'unrecognized command', 'cli_failed'],
+  ]) {
+    const res = await loadQuotaFromCli({ execFileImpl(_file, _args, _opts, cb) { cb(err, '', stderr); } });
+    assert.deepEqual(res, { ok: false, kind: 'transient', reason });
+  }
+});
+
+test('missing quota CLI has an actionable footer note in every locale', () => {
+  const presentation = createPresentation();
+  for (const language of ['en', 'zh-CN', 'zh-TW']) {
+    const prefs = normalizeSettings({ language });
+    const reason = 'cli_missing';
+    const note = presentation.quotaStaleNote(null, prefs, false, reason);
+    const labels = presentation.dictionaries[language];
+    assert.doesNotMatch([note, labels.quotaSourceCli, labels.quotaSourceRpc].join(' '), /CLI|RPC/);
+    assert.match(labels.quotaSourceTip, /CLI.*RPC/s);
+    assert.ok(note.includes(labels.quotaSourceRpc));
+    assert.match(note, /agy login/);
+    assert.match(note, /Cannot fetch quota|无法获取额度|無法取得額度/);
+    assert.match(note, /official command line|官方命令行|官方命令列/);
+    assert.match(note, /terms of service|服务条款|服務條款/);
+    const footer = toView({ prefs, quotaGroups: [], quotaCliError: reason });
+    assert.match(footer.quotaHtml, /agy login/);
+    for (const error of ['cli_missing', 'cli_auth', 'cli_timeout', 'cli_output', 'cli_failed']) {
+      const html = toView({ prefs, quotaGroups: [], quotaCliError: error }).quotaHtml;
+      assert.equal(html.split('data-quota-retry').length, 2);
+      assert.ok(html.includes('>' + labels.quotaRetry + '</button>'));
+      if (error === 'cli_missing') assert.match(html, /agy login.*<button.*<\/button>.*(?:Desktop direct|桌面版直)/);
+    }
+    assert.equal(footer.hideQuota, false);
+    const launch = buildLaunchView({ prefs, quotaGroups: [], quotaCliError: reason, presentation });
+    assert.equal(launch.quotaNote, undefined);
+    assert.equal(presentation.quotaStaleNote(null, prefs, false), '');
+  }
+});
+
+test('default CLI with no installation preserves the non-quota panel and shows a diagnosis', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-no-cli-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !['PATH','HOME','USERPROFILE','LOCALAPPDATA','ANTIGRAVITY_EXECUTABLE_DATA_DIR','ANTIGRAVITY_LS_ADDRESS','ANTIGRAVITY_CSRF_TOKEN'].includes(key.toUpperCase())));
+  Object.assign(env, { PATH: root, HOME: root, USERPROFILE: root, LOCALAPPDATA: root,
+    ANTIGRAVITY_EXECUTABLE_DATA_DIR: root });
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { inspectConversation } from './agy-capsule/sidecars/agy_capsule/server.mjs';
+    import { toView } from './agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
+    const d = await inspectConversation();
+    assert.equal(d.prefs.quotaSource, 'cli');
+    assert.equal(d.quotaCliError, 'cli_missing');
+    assert.deepEqual(d.quotaGroups, []);
+    assert.equal(d.hideQuota, false);
+    assert.match(toView(d).quotaHtml, /agy login/);
+    console.log('missing CLI correctly reported');
+  `], { cwd: fileURLToPath(new URL('..', import.meta.url)), env, encoding: 'utf-8', timeout: 20_000 });
+  assert.equal(child.status, 0, child.stderr || String(child.error));
+  assert.match(child.stdout, /missing CLI correctly reported/);
 });

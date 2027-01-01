@@ -26,6 +26,7 @@
 > Google 开发者论坛的[官方答复](https://discuss.ai.google.dev/t/terms-of-service-clarification-before-installing-a-local-ui-telemetry-plugin-rmvdesi-obsidian-prism/207035/2)已明确：通过 CDP 注入界面（`--remote-debugging-port`）与轮询私有内部 RPC 均不符合 [Antigravity 服务条款](https://antigravity.google/terms/)（即使不提取 OAuth、不代理模型），存在暂停 Antigravity 访问权限的风险。请自行评估后使用。
 >
 > - **已改走官方接口**：额度轮询已默认改为官方 `agy usage --json`（`RPC` 改为需手动切换的可选项）；桌宠已移除 `ConversationService` 私有调用，仅使用宿主官方 `agentapi`。
+> - **CLI 安装与登录**：额度默认依赖独立安装的 [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli)，安装后运行 `agy login`。未找到 CLI 时，底栏和侧栏会显示提示。也可在插件「设置 → 额度来源」手动选择「桌面版直连」（RPC，有上述条款风险）。其他统计仍可使用，不会自动切换。
 > - **仍涉及边界的部分**：底栏胶囊、增强模型菜单、启动面板与背景壁纸仍依赖 CDP 注入（开启注入时，每个宿主会话还会校验一次本地语言服务来源，失败时会退避重试）。
 > - **合规替代**：Antigravity 桌面版 v2.38+ 已在 `Settings > Appearance > Advanced Settings > Chat Layout` 提供原生上下文与额度指示器，配色与壁纸可使用官方原生主题插件。
 

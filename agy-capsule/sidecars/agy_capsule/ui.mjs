@@ -65,10 +65,10 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       sidebarStats: 'Statistics', sidebarSettings: 'Settings', sidebarFx: 'Models', sidebarNavigation: 'Sidebar view',
       settingsLanguage: 'Settings language', modelEffortPicker: 'Enhanced model capsule', nativeModelCapsule: 'Revert to native model capsule', nativeModelCapsuleTip: 'Reverting temporarily disables all features on this page.', hideModelTags: 'Hide model tags', hideDefaultEffort: 'Hide default effort', customizeModelList: 'Customize models', modelPickerEmpty: 'Enable the footer capsule and open an existing conversation to list its models.', modelPickerUnconfirmed: 'Selection unconfirmed. Check the native menu.', highlightActiveModel: 'Highlight active model', childRequestModel: 'Model used in the last request',
       hideUnavailableQuota: 'Hide absent quota windows',
-      quotaSource: 'Quota source',
-      quotaSourceCli: 'CLI',
-      quotaSourceRpc: 'RPC',
-      quotaSourceTip: 'CLI (default) polls quota via official "agy usage --json" (requires agy installed & signed in; no automatic pay-as-you-go hiding or multi-account hash). When CDP footer injection is enabled, one local language-server check still runs per host session to verify origin. RPC polls the local private endpoint (lower spawn overhead, supports pay-as-you-go detection and account isolation). No silent fallback.',
+      quotaSource: 'Quota source', quotaRetry: 'Retry',
+      quotaSourceCli: 'Official command line',
+      quotaSourceRpc: 'Desktop direct',
+      quotaSourceTip: 'Official command line (CLI) runs agy usage --json. Install the tool and sign in with agy login.\nDesktop direct (RPC) reads quota from the desktop app without extra tools. It supports account isolation and pay-as-you-go detection. Using this private interface may violate the terms of service. The plugin never switches automatically.',
       showGeminiResets: 'Show Gemini reset updates',
       showGeminiResetsSource: 'Source link',
       showGeminiResetsTip: 'Automatically checks gemini-resets.com while active. Pin the quota panel to open the original posts.',
@@ -255,10 +255,10 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       sidebarStats: '统计', sidebarSettings: '设置', sidebarFx: '模型', sidebarNavigation: 'Sidebar 页面',
       settingsLanguage: '设置语言', modelEffortPicker: '优化模型胶囊', nativeModelCapsule: '退回原生模型胶囊', nativeModelCapsuleTip: '退回后本页所有功能均暂时失效', hideModelTags: '隐藏模型标签', hideDefaultEffort: '隐藏默认强度', customizeModelList: '定制模型列表', modelPickerEmpty: '请启用底栏胶囊并打开已有对话，以列出该对话可用的模型。', modelPickerUnconfirmed: '尚未确认切换，请查看原生菜单。', highlightActiveModel: '突出当前模型', childRequestModel: '最近一次请求使用的模型',
       hideUnavailableQuota: '隐藏不存在的配额',
-      quotaSource: '额度来源',
-      quotaSourceCli: 'CLI',
-      quotaSourceRpc: 'RPC',
-      quotaSourceTip: 'CLI（默认）通过官方 agy usage --json 轮询额度（需本机安装并登录 agy；暂不支持按量计费自动隐藏与多账号哈希隔离）。开启底栏 CDP 注入时，每个宿主会话仍会做一次本地语言服务校验以确认来源。RPC 直接轮询本地私有接口（无子进程开销，支持按量计费识别与多账号隔离）。两者不会静默回退。',
+      quotaSource: '额度来源', quotaRetry: '重试',
+      quotaSourceCli: '官方命令行',
+      quotaSourceRpc: '桌面版直连',
+      quotaSourceTip: '官方命令行（CLI）通过 agy usage --json 查询额度。需单独安装并运行 agy login 登录。\n桌面版直连（RPC）直接从桌面版读取额度，无需额外安装，支持多账号隔离和按量计费识别。使用此内部接口可能违反服务条款，插件不会自动切换。',
       showGeminiResets: '显示 Gemini 重置动态',
       showGeminiResetsSource: '显示来源链接',
       showGeminiResetsTip: '窗口活跃时自动查询 gemini-resets.com。点击固定额度面板后可打开原帖。',
@@ -445,10 +445,10 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       sidebarStats: '統計', sidebarSettings: '設定', sidebarFx: '模型', sidebarNavigation: 'Sidebar 頁面',
       settingsLanguage: '設定語言', modelEffortPicker: '最佳化模型膠囊', nativeModelCapsule: '退回原生模型膠囊', nativeModelCapsuleTip: '退回後本頁所有功能均暫時失效', hideModelTags: '隱藏模型標籤', hideDefaultEffort: '隱藏預設強度', customizeModelList: '自訂模型清單', modelPickerEmpty: '請啟用底欄膠囊並開啟已有對話，以列出該對話可用的模型。', modelPickerUnconfirmed: '尚未確認切換，請查看原生選單。', highlightActiveModel: '突出目前模型', childRequestModel: '最近一次請求使用的模型',
       hideUnavailableQuota: '隱藏不存在的配額',
-      quotaSource: '額度來源',
-      quotaSourceCli: 'CLI',
-      quotaSourceRpc: 'RPC',
-      quotaSourceTip: 'CLI（預設）透過官方 agy usage --json 輪詢額度（需本機安裝並登入 agy；暫不支援按量計費自動隱藏與多帳號雜湊隔離）。開啟底欄 CDP 注入時，每個宿主會話仍會做一次本機語言服務校驗以確認來源。RPC 直接輪詢本機私有介面（無子行程開銷，支援按量計費識別與多帳號隔離）。兩者不會靜默回退。',
+      quotaSource: '額度來源', quotaRetry: '重試',
+      quotaSourceCli: '官方命令列',
+      quotaSourceRpc: '桌面版直連',
+      quotaSourceTip: '官方命令列（CLI）透過 agy usage --json 查詢額度。需另外安裝並執行 agy login 登入。\n桌面版直連（RPC）直接從桌面版讀取額度，無需額外安裝，支援多帳號隔離和按量計費辨識。使用此內部介面可能違反服務條款，外掛不會自動切換。',
       showGeminiResets: '顯示 Gemini 重設動態',
       showGeminiResetsSource: '顯示來源連結',
       showGeminiResetsTip: '視窗作用中時自動查詢 gemini-resets.com。點擊固定額度面板後可開啟原文。',
@@ -796,12 +796,29 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     const activeFraction = weeklyBucket && Math.round(weeklyBucket.remainingFraction * 100) <= 0 ? 0 : activeBucket?.remainingFraction;
     return activeBucket ? quotaColor(activeFraction) : 'var(--muted-foreground, #8e8e93)';
   }
-  function quotaStaleNote(at, prefs = {}, paused = false) {
+  function quotaRetryMarkup(note, prefs) {
+    const retry = (dictionaries[prefs?.language] || dictionaries.en).quotaRetry;
+    return escapeHtml(note).replace(retry, '<button type="button" data-quota-retry="1" style="color:inherit;font:inherit;text-decoration:underline;cursor:pointer;background:none;border:0;padding:0">' + retry + '</button>');
+  }
+  function quotaStaleNote(at, prefs = {}, paused = false, cliError = null) {
     const lang = prefs?.language || 'en';
     const hasAt = Number.isFinite(at) && at > 0;
     const timePart = hasAt
       ? (lang.startsWith('zh') ? '上次更新 ' : 'Last updated ') + new Date(at).toLocaleTimeString(lang, { hour12: false })
       : '';
+    const cliNotes = {
+      cli_missing: [
+        'Cannot fetch quota because the official command line tool was not found. Install it and run agy login in a terminal, then click Retry. To skip installation, choose Settings → Quota source → Desktop direct.\nOlder versions used Desktop direct. Google has clarified that polling this private interface for quota violates the terms of service. We switched to the official command line to reduce the risk of losing access to Antigravity.',
+        '未找到官方命令行工具，无法获取额度。安装后，在终端运行 agy login 登录，然后点击重试。也可在插件「设置 → 额度来源」选择「桌面版直连」，无需额外安装。\n旧版本使用桌面版直连。Google 已明确表示，这种查询方式违反服务条款。为降低你的 Antigravity 使用权限被暂停的风险，我们改用了官方命令行。',
+        '找不到官方命令列工具，無法取得額度。安裝後，在終端機執行 agy login 登入，然後點擊重試。也可在外掛「設定 → 額度來源」選擇「桌面版直連」，無需額外安裝。\n舊版本使用桌面版直連。Google 已明確表示，這種查詢方式違反服務條款。為降低你的 Antigravity 使用權限遭暫停的風險，我們改用了官方命令列。',
+      ],
+      cli_auth: ['Run agy login to sign in, then click Retry.', '官方命令行尚未登录，请在终端运行 agy login 登录，然后点击重试。', '官方命令列尚未登入，請在終端機執行 agy login 登入，然後點擊重試。'],
+      cli_timeout: ['Quota request timed out. Retry.', '额度查询超时，请重试。', '額度查詢逾時，請重試。'],
+      cli_output: ['Invalid quota response. Update the official command line tool, then click Retry.', '额度响应无效，请更新官方命令行工具后重试。', '額度回應無效，請更新官方命令列工具後重試。'],
+      cli_failed: ['agy usage failed. Check agy usage --json, then click Retry.', 'agy 额度查询失败，请检查 agy usage --json 后重试。', 'agy 額度查詢失敗，請檢查 agy usage --json 後重試。'],
+    };
+    const note = cliNotes[cliError]?.[lang === 'zh-TW' ? 2 : lang.startsWith('zh') ? 1 : 0];
+    if (note) return timePart ? note + ' · ' + timePart : note;
     if (paused) {
       const pausedText = lang === 'zh-TW' ? '已暫停 · 點擊重試'
         : lang.startsWith('zh') ? '已暂停 · 点击重试'
@@ -1152,7 +1169,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 115, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
+  return { version: 117, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
 }
 
-export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 115) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;
+export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 117) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

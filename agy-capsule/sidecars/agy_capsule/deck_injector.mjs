@@ -43,7 +43,7 @@ export function usageChartPicker(labels, selected, language, escapeHtml) {
     + '</button>';
 }
 
-const { escapeHtml, appearance, cacheView, contextBreakdown, quotaView, quotaStaleNote, makeRingSvg } = createPresentation();
+const { escapeHtml, appearance, cacheView, contextBreakdown, quotaView, quotaStaleNote, quotaRetryMarkup, makeRingSvg } = createPresentation();
 
 const INTERVAL_MS = 1000;
 const INSTANCE_TS = Date.now();
@@ -507,7 +507,21 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .dk-grp[data-pinned="true"] .dk-svg {
           color: var(--foreground, #0a0a0c);
         }
-        #deck-metrics-strip .dk-pill-quota[data-stale] { opacity: .7; }
+        #deck-metrics-strip .dk-pill-quota[data-stale]:not([data-cli-error]) { opacity: .7; }
+        #deck-metrics-strip .dk-pill-quota[data-cli-error]::before { content: "!"; color: #ef4444; font: 800 16px/1 system-ui; min-width: 12px; text-align: center; }
+        #deck-metrics-strip .dk-quota-pop:has(.dk-cli-note) { pointer-events: auto; }
+        #deck-metrics-strip .dk-quota-pop:has(.dk-cli-note):hover { display: block; }
+        #deck-metrics-strip [data-el="grpQuota"]:hover:has(.dk-cli-note)::before {
+          content: ""; position: absolute; bottom: 100%; left: -32px; right: -32px; height: 10px; pointer-events: auto;
+        }
+        #deck-metrics-strip .dk-quota-pop .dk-cli-note {
+          grid-column: 1 / -1;
+          width: min(302px, calc(var(--dk-pop-max-width, 100vw) - 48px));
+          white-space: pre-line;
+          color: var(--foreground, inherit);
+          line-height: 1.55;
+          font-size: 12px;
+        }
         #deck-metrics-strip .dk-pill-quota {
           gap: 10px;
         }
@@ -2344,8 +2358,10 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
     const hideAbsent = q.prefs?.hideUnavailableQuota === true;
     const pair5h = root.querySelector('[data-el="pair5h"]');
     const pairWk = root.querySelector('[data-el="pairWk"]');
-    pair5h.hidden = hideAbsent && q5hVal === '--%' && qWkVal !== '--%';
-    pairWk.hidden = hideAbsent && qWkVal === '--%' && q5hVal !== '--%';
+    const cliError = !matched && q.quotaCliError;
+    quotaPill.toggleAttribute('data-cli-error', !!cliError);
+    pair5h.hidden = !!cliError || (hideAbsent && q5hVal === '--%' && qWkVal !== '--%');
+    pairWk.hidden = !!cliError || (hideAbsent && qWkVal === '--%' && q5hVal !== '--%');
     motion('pair5h', pair5h);
     motion('pairWk', pairWk);
     root.dataset.preferWkOnly = q5hVal === '--%' && qWkVal !== '--%' ? '1' : '0';
@@ -2701,6 +2717,10 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   const quotaPop = root.querySelector('[data-el="quotaPop"]');
   if (quotaPop && quotaPop.innerHTML !== d.quotaHtml) {
     quotaPop.innerHTML = d.quotaHtml;
+    quotaPop.querySelector('[data-quota-retry]')?.addEventListener('click', event => {
+      event.stopPropagation();
+      window.__agyCapsuleQuotaManualRefresh?.();
+    });
   }
   presentation.apply(root, d.prefs);
   host.dataset.panelShadow = root.dataset.panelShadow || 'rich';
@@ -2755,8 +2775,10 @@ function toView(d) {
       globalThis.__agyCapsulePresentation?.systemLocale(d.prefs) || 'en';
     quotaHtml += resetHeader(d.geminiResets, lang, escapeHtml, Date.now(), d.prefs.showGeminiResetsSource);
   }
-  const staleNote = quotaStaleNote(d.quotaStaleAt, d.prefs, d.quotaPaused === true);
-  if (staleNote) quotaHtml += '<small>' + escapeHtml(staleNote) + '</small>';
+  const staleNote = quotaStaleNote(d.quotaStaleAt, d.prefs, d.quotaPaused === true, d.quotaCliError);
+  if (staleNote) quotaHtml += d.quotaCliError
+    ? '<small class="dk-cli-note">' + quotaRetryMarkup(staleNote, d.prefs) + '</small>'
+    : '<small>' + escapeHtml(staleNote) + '</small>';
   for (const g of quotaGroups) {
     quotaHtml += '<div class="dk-q-group" data-pool="' + escapeHtml(g.rawName) + '">';
     quotaHtml += '<div class="dk-q-title">' + escapeHtml(g.title) + '<span class="dk-q-active" style="color:' + g.activeColor + '" aria-hidden="true"></span></div>';
@@ -2826,7 +2848,7 @@ function toView(d) {
     valThink: ctx.thinkPct + ' · ' + ctx.thinkK,
     valTurn0: ctx.turn0Pct + ' · ' + ctx.turn0K,
     quotaSummaryGroups,
-    staleNote, quotaHtml,
+    staleNote, quotaHtml, quotaCliError: d.quotaCliError,
     usageData: d.usageData ?? null,
     usageQuotaHistoryEnabled: d.usageQuotaHistoryEnabled === true,
     usageQuotaData: d.usageQuotaData ?? null,
@@ -3000,8 +3022,8 @@ function installRuntime(owner, hash, vscodeSidebar) {
       return;
     }
     if (data.subagent) return;
-    const { prefs, quotaGroups, quotaStaleAt, quotaPaused, hideQuota, cloudPaygo, geminiResets } = data;
-    footerDefaults = { prefs, quotaGroups, quotaStaleAt, quotaPaused, hideQuota, cloudPaygo, geminiResets };
+    const { prefs, quotaGroups, quotaStaleAt, quotaPaused, quotaCliError, hideQuota, cloudPaygo, geminiResets } = data;
+    footerDefaults = { prefs, quotaGroups, quotaStaleAt, quotaPaused, quotaCliError, hideQuota, cloudPaygo, geminiResets };
     if (id) {
       const { contextTokens, maxContextTokens, contextEstimate, cachedIn, uncachedIn, cacheMissCount,
         lastStepEpochMs, turn0Tokens, totalOutputTokens, totalThinkingTokens, compactionCount } = data;
@@ -3412,7 +3434,7 @@ export function buildRuntimeBundle(owner = INSTANCE_TS, readBilling, vscodeSideb
   const effortBar = `const QUOTA_HISTORY_CSS=${JSON.stringify(QUOTA_HISTORY_CSS)};const EFFORT_BAR_CSS=${JSON.stringify(EFFORT_BAR_CSS)};const AGENT_ENTRY_CSS=${JSON.stringify(AGENT_ENTRY_CSS)};const BUBBLE_COLOR_CSS=${JSON.stringify(BUBBLE_COLOR_CSS)};const BUBBLE_COLOR_PRESETS=${JSON.stringify(BUBBLE_COLOR_PRESETS)};const TIMELINE_CSS=${JSON.stringify(TIMELINE_CSS)};const LAUNCH_PANEL_CSS=${JSON.stringify(LAUNCH_PANEL_CSS)};const BG_WALLPAPER_CSS=${JSON.stringify(BG_WALLPAPER_CSS)};const INPUT_PET_CSS=${JSON.stringify(INPUT_PET_CSS)};const PET_SPRITE_SVG=${JSON.stringify(PET_SPRITE_SVG)};`;
   const source = getPresentationScript() + '\n' + effortBar + '\nconst readBillingMode=' + (readBilling?.toString() || 'null') + ';\n' + functions;
   const hash = createHash('sha256').update(source).update(String(vscodeSidebar)).digest('hex').slice(0, 16);
-  const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)},${Boolean(vscodeSidebar)});})()`;
+  const code = `(()=>{const INSTANCE_TS=${Number(owner)};if(globalThis.__agyCapsuleDeck?.owner>INSTANCE_TS)return 'superseded';${source}\nconst {escapeHtml,appearance,cacheView,contextBreakdown,quotaView,quotaStaleNote,quotaRetryMarkup,makeRingSvg}=globalThis.__agyCapsulePresentation;\nreturn installRuntime(INSTANCE_TS,${JSON.stringify(hash)},${Boolean(vscodeSidebar)});})()`;
   return { code, hash };
 }
 

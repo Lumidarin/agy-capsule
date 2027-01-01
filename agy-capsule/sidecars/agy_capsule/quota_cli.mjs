@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 import { classifyQuotaFailure } from './quota_scheduler.mjs';
 
 function parseRemainingFraction(bucket) {
@@ -56,40 +58,61 @@ export function normalizeCliQuotaGroups(payload) {
   return out;
 }
 
-export function loadQuotaFromCli({ env = process.env, timeout = 15_000, execFileImpl = execFile } = {}) {
+// Expose only bounded diagnostic codes: CLI output can contain account information.
+function cliFailure({ err, stderr, body } = {}) {
+  const message = String(stderr || err?.message || body?.error?.message || body?.message || '');
+  const kind = classifyQuotaFailure({ error: { message, code: err?.code }, body });
+  let reason = 'cli_failed';
+  if (err?.code === 'ENOENT') reason = 'cli_missing';
+  else if (err?.killed || err?.code === 'ETIMEDOUT') reason = 'cli_timeout';
+  else if (/unauthenticated|not (?:logged|signed) in|login required|authentication required|please (?:log|sign) in|\b401\b/i.test(message)) reason = 'cli_auth';
+  return { ok: false, kind, reason };
+}
+
+export function loadQuotaFromCli({ env = process.env, timeout = 15_000, execFileImpl = execFile,
+  platform = process.platform, existsSyncImpl = existsSync } = {}) {
   return new Promise(resolve => {
-    execFileImpl(
-      'agy',
-      ['usage', '--json'],
-      { encoding: 'utf-8', env, windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024 },
-      (err, stdout, stderr) => {
+    const localAppData = env.LOCALAPPDATA || env.LocalAppData;
+    const installed = platform === 'win32' && typeof localAppData === 'string' && win32.isAbsolute(localAppData)
+      ? win32.join(localAppData, 'agy', 'bin', 'agy.exe') : null;
+    const run = file => {
+      const callback = (err, stdout, stderr) => {
         if (err) {
-          const message = String(stderr || err?.message || '');
-          const kind = classifyQuotaFailure({ error: { message, code: err?.code } });
-          resolve({ ok: false, kind, error: err });
+          // Official Windows installer path: the host may have inherited an older PATH.
+          if (err.code === 'ENOENT' && file === 'agy' && installed && existsSyncImpl(installed)) {
+            run(installed);
+            return;
+          }
+          resolve(cliFailure({ err, stderr }));
           return;
         }
         try {
           const text = String(stdout ?? '').replace(/^\uFEFF/, '').trim();
           const data = text ? JSON.parse(text) : null;
           if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            resolve({ ok: false, kind: 'transient' });
+            resolve({ ok: false, kind: 'transient', reason: 'cli_output' });
             return;
           }
           if (typeof data.status === 'string' && data.status.toUpperCase() !== 'SUCCESS') {
-            resolve({ ok: false, kind: classifyQuotaFailure({ body: data }), body: data });
+            resolve(cliFailure({ body: data }));
             return;
           }
           const quotaGroups = normalizeCliQuotaGroups(data);
           if (quotaGroups === null) {
-            resolve({ ok: false, kind: 'transient' });
+            resolve({ ok: false, kind: 'transient', reason: 'cli_output' });
             return;
           }
           resolve({ ok: true, quotaGroups });
-        } catch (error) {
-          resolve({ ok: false, kind: 'transient', error });
+        } catch {
+          resolve({ ok: false, kind: 'transient', reason: 'cli_output' });
         }
-      },
-    );
+      };
+      try {
+        execFileImpl(file, ['usage', '--json'],
+          { encoding: 'utf-8', env, windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024 },
+          callback);
+      } catch (err) { callback(err, '', ''); }
+    };
+    run('agy');
   });
 }

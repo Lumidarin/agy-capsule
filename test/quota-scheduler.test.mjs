@@ -202,6 +202,35 @@ test('in-flight lock and manual refresh 1s debounce prevent overlapping requests
   scheduler.dispose();
 });
 
+test('missing CLI and sign-in retry every 15s, then resume normal polling after login', async t => {
+  const clock = createFakeClock();
+  let result = { ok: false, kind: 'transient', reason: 'cli_missing' };
+  let calls = 0;
+  const scheduler = createQuotaScheduler({
+    now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer,
+    random: () => 0.5,
+    fetcher: async () => { calls++; return result; },
+  });
+  t.after(() => scheduler.dispose());
+  scheduler.setActive(true);
+  await clock.flush();
+  await clock.advance(14_999);
+  assert.equal(calls, 1);
+  result = { ok: false, kind: 'transient', reason: 'cli_auth' };
+  await clock.advance(1);
+  assert.equal(calls, 2);
+  await clock.advance(15_000);
+  assert.equal(calls, 3);
+  result = { ok: true };
+  await clock.advance(15_000);
+  assert.equal(calls, 4);
+  assert.equal(scheduler.getState().consecutiveErrors, 0);
+  assert.deepEqual(clock.pendingDelays(), [QUOTA_BASE_INTERVAL_MS]);
+  result = { ok: false, kind: 'rate_limited', reason: 'cli_auth' };
+  await clock.advance(QUOTA_BASE_INTERVAL_MS);
+  assert.deepEqual(clock.pendingDelays(), [QUOTA_RATE_LIMIT_BACKOFF_MS]);
+});
+
 test('403/429 pauses polling for 15m and manual refresh recovers; transient errors back off 2m -> 5m -> 10m', async () => {
   assert.equal(classifyQuotaFailure({ status: 403 }), 'rate_limited');
   assert.equal(classifyQuotaFailure({ status: 429 }), 'rate_limited');

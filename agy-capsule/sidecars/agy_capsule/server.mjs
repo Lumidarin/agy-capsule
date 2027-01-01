@@ -199,6 +199,7 @@ const petSupported = process.platform === 'win32' && basename(dirname(conversati
 
 const NO_QUOTA = { quotaGroups: [], cloudPaygo: false, hideQuota: false, quotaPaused: false, quotaStaleAt: null };
 let cachedQuota = null;
+let quotaCliError = null;
 let lastQuotaSuccessAt = 0;
 let quotaManaged = false;
 let deckPageActive = false;
@@ -240,7 +241,13 @@ async function loadQuotaOnce() {
   if (source === 'cli') {
     const cliResult = await loadQuotaFromCli();
     if (isSuperseded()) return supersededResult();
-    if (!cliResult.ok) return cliResult;
+    if (!cliResult.ok) {
+      const reason = cliResult.kind === 'rate_limited' ? null : cliResult.reason || 'cli_failed';
+      if (reason && reason !== quotaCliError) console.warn('[agy-capsule] quota CLI:', reason);
+      quotaCliError = reason;
+      return cliResult;
+    }
+    quotaCliError = null;
     quotaGroups = cliResult.quotaGroups;
     cloudPaygo = false;
   } else {
@@ -382,7 +389,8 @@ function buildQuotaPayload() {
     quotaGroups: base.quotaGroups,
     ...(resetFeedEnabled() && { geminiResets: resetFeed.read() }),
     cloudPaygo: base.cloudPaygo,
-    hideQuota: paused ? false : base.hideQuota,
+    hideQuota: paused || quotaCliError ? false : base.hideQuota,
+    ...(quotaCliError && { quotaCliError }),
     quotaPaused: paused,
     quotaStaleAt: stale && lastQuotaSuccessAt > 0 ? lastQuotaSuccessAt : null,
   };
@@ -978,6 +986,7 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     if (quotaSourceChanged) {
       quotaSourceEpoch++;
       cachedQuota = null;
+      quotaCliError = null;
       lastQuotaSuccessAt = 0;
       cachedAccountId = '';
       accountLookupDone = false;

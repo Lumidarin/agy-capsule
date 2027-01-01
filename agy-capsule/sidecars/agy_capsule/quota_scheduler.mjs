@@ -34,7 +34,7 @@ export function classifyQuotaFailure(input = {}) {
 // - Cancels pending timers immediately when inactive (hidden/blurred); schedules nothing while inactive.
 // - Focus/visible return triggers 1 fetch if >= 30s since last success, otherwise resumes fallback timer.
 // - Single in-flight lock; 1s debounce on rapid triggers; 1.5s-2.5s delay on completion hooks.
-// - 403/429 pauses automatic polling for 15m (manual refresh can recover); transient errors back off 2m -> 5m -> 10m.
+// - 403/429 pauses polling for 15m. Retry missing CLI or sign-in every 15s; other errors back off 2m -> 5m -> 10m.
 export function createQuotaScheduler(options = {}) {
   const fetcher = options.fetcher;
   const now = options.now || Date.now;
@@ -188,7 +188,8 @@ export function createQuotaScheduler(options = {}) {
 
       consecutiveErrors += 1;
       const stepIdx = Math.min(consecutiveErrors - 1, errorBackoffStepsMs.length - 1);
-      const backoffMs = errorBackoffStepsMs[stepIdx];
+      const awaitingCli = result?.reason === 'cli_missing' || result?.reason === 'cli_auth';
+      const backoffMs = awaitingCli ? 15_000 : errorBackoffStepsMs[stepIdx];
       nextDueAt = ts + backoffMs;
       if (active) scheduleFallback(backoffMs);
       emitUpdate();

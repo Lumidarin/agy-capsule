@@ -7,7 +7,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 193;
+export const PANEL_VERSION = 195;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -623,6 +623,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     .setting-sub-check > span { white-space: nowrap; }
     .setting-help-dot { flex-shrink: 0; width: 15px; height: 15px; padding: 0; border-radius: 50%; border: 1px solid var(--border, rgba(142,142,147,.4)); background: transparent; color: var(--muted-foreground, #8e8e93); font: inherit; font-size: 10.5px; line-height: 13px; text-align: center; cursor: help; }
     .metric-help { position: absolute; bottom: calc(100% + 5px); left: 0; z-index: 10; box-sizing: border-box; width: 100%; max-width: 360px; padding: 10px 12px; border: 1px solid var(--border, #444); border-radius: 6px; background: var(--agy-panel-bg, var(--card, #222225)); color: var(--foreground, #ebebeb); line-height: 1.5; overflow-wrap: anywhere; box-shadow: 0 3px 12px #0003; backdrop-filter: var(--agy-panel-blur, none); visibility: hidden; pointer-events: none; }
+    #help-quotaSource { white-space: pre-line; }
     .metric-setting:not([data-help-dismissed]) .setting-head:hover ~ .metric-help,
     .metric-setting:not([data-help-dismissed]):focus-within .metric-help { visibility: visible; }
     .setting-preview { padding: 2px 0 1px; background: transparent; border: 0; font-size: 11.5px; line-height: 1.25; color: var(--muted-foreground, #8e8e93); font-variant-numeric: tabular-nums; overflow: hidden; }
@@ -4557,20 +4558,22 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         }
       });
     }
-    function renderQuota(groups, now, staleAt, paused = false) {
+    function renderQuota(groups, now, staleAt, paused = false, cliError = null) {
       const root = document.getElementById('quota-root');
       const quotaGroups = presentation.quotaView(groups, prefs, labels, now);
       const useBar = presentation.appearance(prefs).quotaIndicator === 'bar';
-      const staleNote = presentation.quotaStaleNote(staleAt, prefs, paused === true);
+      const staleNote = presentation.quotaStaleNote(staleAt, prefs, paused === true, cliError);
       const sig = JSON.stringify([prefs.language, useBar, quotaGroups, staleNote, paused === true]);
       if (sig === quotaSig) return;
-      if (quotaGroups.length === 0 && !paused) {
+      if (quotaGroups.length === 0 && !paused && !cliError) {
         root.replaceChildren();
         quotaSig = sig;
         return;
       }
       let html = staleNote
-        ? (paused
+        ? cliError
+          ? '<small style="line-height:1.55;white-space:pre-line">' + presentation.quotaRetryMarkup(staleNote, prefs) + '</small>'
+          : (paused
             ? '<small data-quota-retry="1" style="cursor:pointer" title="Click to retry">' + presentation.escapeHtml(staleNote) + '</small>'
             : '<small>' + presentation.escapeHtml(staleNote) + '</small>')
         : '';
@@ -4726,7 +4729,7 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
         statsSig = sig;
       }
       if (prefs.showSessionSidebar !== false) renderCache(d, now);
-      if (prefs.showQuotaSidebar !== false) renderQuota(d.quotaGroups, now, d.quotaStaleAt, d.quotaPaused === true);
+      if (prefs.showQuotaSidebar !== false) renderQuota(d.quotaGroups, now, d.quotaStaleAt, d.quotaPaused === true, d.quotaCliError);
       else {
         const root = document.getElementById('quota-root');
         if (root && root.childElementCount) { root.replaceChildren(); quotaSig = ''; }

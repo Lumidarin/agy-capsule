@@ -412,6 +412,114 @@ test('Windows desktop pet enables Per-Monitor DPI awareness before WPF and decou
   assert.equal(out.namesOk, true);
 });
 
+test('Windows desktop pet enables click-through for fullscreen/game windows and suppresses hover while passing through', { skip: process.platform !== 'win32' }, () => {
+  const scriptPath = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/desktop_pet.ps1', import.meta.url));
+  const atlasScriptPath = fileURLToPath(new URL('../agy-capsule/sidecars/agy_capsule/pet-atlas.ps1', import.meta.url));
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const ps = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const probeScript = `
+    $ErrorActionPreference = 'Stop'
+    $src = Get-Content -LiteralPath '${scriptPath.replaceAll("'", "''")}' -Raw -Encoding UTF8
+    $ms = [regex]::Matches($src, '(?s)Add-Type -TypeDefinition @''\\r?\\n(.*?)\\r?\\n''@')
+    $nativeBlock = ($ms | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -like '*public static class AgyPetNative*' } | Select-Object -First 1)
+    if (-not $nativeBlock) { throw 'Failed to locate AgyPetNative C# block' }
+    Add-Type -AssemblyName PresentationFramework
+    Add-Type -TypeDefinition $nativeBlock
+
+    $mon = New-Object AgyPetNative+RECT; $mon.Left = 0; $mon.Top = 0; $mon.Right = 2560; $mon.Bottom = 1600
+    $work = New-Object AgyPetNative+RECT; $work.Left = 0; $work.Top = 0; $work.Right = 2560; $work.Bottom = 1540
+    $rFull = New-Object AgyPetNative+RECT; $rFull.Left = 0; $rFull.Top = 0; $rFull.Right = 2560; $rFull.Bottom = 1600
+    $rMax = New-Object AgyPetNative+RECT; $rMax.Left = 0; $rMax.Top = 0; $rMax.Right = 2560; $rMax.Bottom = 1540
+    $petR = New-Object AgyPetNative+RECT; $petR.Left = 2200; $petR.Top = 1300; $petR.Right = 2400; $petR.Bottom = 1500
+    $clipFull = New-Object AgyPetNative+RECT; $clipFull.Left = 0; $clipFull.Top = 0; $clipFull.Right = 2560; $clipFull.Bottom = 1600
+    $clipCenter = New-Object AgyPetNative+RECT; $clipCenter.Left = 1280; $clipCenter.Top = 800; $clipCenter.Right = 1281; $clipCenter.Bottom = 801
+    $clipOtherMon = New-Object AgyPetNative+RECT; $clipOtherMon.Left = 2560; $clipOtherMon.Top = 0; $clipOtherMon.Right = 4480; $clipOtherMon.Bottom = 1080
+    $clipSameWin = New-Object AgyPetNative+RECT; $clipSameWin.Left = 320; $clipSameWin.Top = 200; $clipSameWin.Right = 2240; $clipSameWin.Bottom = 1280
+
+    # Verify real WPF layered topmost window toggles WS_EX_TRANSPARENT | WS_EX_NOACTIVATE while keeping WS_EX_LAYERED & WS_EX_TOPMOST.
+    $w = [Windows.Window]::new()
+    $w.WindowStyle = 'None'
+    $w.AllowsTransparency = $true
+    $w.Background = [Windows.Media.Brushes]::Transparent
+    $w.Topmost = $true
+    $w.ShowInTaskbar = $false
+    $w.ShowActivated = $false
+    $w.Opacity = 0
+    $w.Width = 2; $w.Height = 2; $w.Left = -30000; $w.Top = -30000
+    $w.Show()
+    $hwnd = [Windows.Interop.WindowInteropHelper]::new($w).Handle
+    $exBefore = [AgyPetNative]::GetExStyle($hwnd)
+    $onOk = [AgyPetNative]::SetClickThrough($hwnd, $true)
+    $exOn = [AgyPetNative]::GetExStyle($hwnd)
+    $offOk = [AgyPetNative]::SetClickThrough($hwnd, $false)
+    $exOff = [AgyPetNative]::GetExStyle($hwnd)
+    $w.Close()
+
+    $atlasSrc = Get-Content -LiteralPath '${atlasScriptPath.replaceAll("'", "''")}' -Raw -Encoding UTF8
+
+    [pscustomobject]@{
+      borderlessGame = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $work, $false, 2)
+      normalMaximized = [AgyPetNative]::IsRectCoveringMonitor($rMax, $mon, $work, $true, 5)
+      autoHideNormalMax = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $mon, $true, 5)
+      autoHideBorderless = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $mon, $false, 5)
+      autoHideQunsBusy = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $mon, $true, 2)
+      shellProgman = [AgyPetNative]::IsShellWindowClass('Progman')
+      shellGame = [AgyPetNative]::IsShellWindowClass('UnityWndClass')
+      cursorHidden = [AgyPetNative]::IsCursorHidden(0)
+      cursorShowing = [AgyPetNative]::IsCursorHidden(1)
+      cursorTouchSuppressed = [AgyPetNative]::IsCursorHidden(2)
+      clipUnconfined = [AgyPetNative]::IsCursorClipped($clipFull, 2560, 1600, $petR, $true)
+      clipCenterLock = [AgyPetNative]::IsCursorClipped($clipCenter, 2560, 1600, $petR, $false)
+      clipOtherMonitor = [AgyPetNative]::IsCursorClipped($clipOtherMon, 4480, 1600, $petR, $false)
+      clipSameMonitorWin = [AgyPetNative]::IsCursorClipped($clipSameWin, 2560, 1600, $petR, $true)
+      onOk = $onOk
+      offOk = $offOk
+      hasLayeredOn = (($exOn -band 0x80000) -ne 0)
+      hasTopmostOn = (($exOn -band 0x8) -ne 0)
+      hasTransparentOn = (($exOn -band 0x20) -ne 0)
+      hasNoActivateOn = (($exOn -band 0x8000000) -ne 0)
+      hasLayeredOff = (($exOff -band 0x80000) -ne 0)
+      hasTopmostOff = (($exOff -band 0x8) -ne 0)
+      hasTransparentOff = (($exOff -band 0x20) -ne 0)
+      hasNoActivateOff = (($exOff -band 0x8000000) -ne 0)
+      exRestored = ($exOff -eq $exBefore)
+      atlasChecksClickThrough = $atlasSrc.Contains('-not $script:clickThrough')
+    } | ConvertTo-Json -Compress
+  `;
+  const encoded = Buffer.from(probeScript, 'utf16le').toString('base64');
+  const res = spawnSync(ps, ['-NoProfile', '-NonInteractive', '-Sta', '-EncodedCommand', encoded], { encoding: 'utf8', timeout: 25_000 });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const out = JSON.parse(res.stdout.trim().split(/\r?\n/).at(-1));
+  assert.deepEqual(out, {
+    borderlessGame: true,
+    normalMaximized: false,
+    autoHideNormalMax: false,
+    autoHideBorderless: true,
+    autoHideQunsBusy: true,
+    shellProgman: true,
+    shellGame: false,
+    cursorHidden: true,
+    cursorShowing: false,
+    cursorTouchSuppressed: false,
+    clipUnconfined: false,
+    clipCenterLock: true,
+    clipOtherMonitor: false,
+    clipSameMonitorWin: true,
+    onOk: true,
+    offOk: false,
+    hasLayeredOn: true,
+    hasTopmostOn: true,
+    hasTransparentOn: true,
+    hasNoActivateOn: true,
+    hasLayeredOff: true,
+    hasTopmostOff: true,
+    hasTransparentOff: false,
+    hasNoActivateOff: false,
+    exRestored: true,
+    atlasChecksClickThrough: true,
+  });
+});
+
 test('Windows pet resolves approval overrides on built-in/custom v2.0 motion atlases and frames fallback', { skip: process.platform !== 'win32' }, t => {
   const root = mkdtempSync(join(tmpdir(), 'agy approval motion '));
   t.after(() => rmSync(root, { recursive: true, force: true }));

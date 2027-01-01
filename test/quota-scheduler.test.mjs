@@ -202,6 +202,41 @@ test('in-flight lock and manual refresh 1s debounce prevent overlapping requests
   scheduler.dispose();
 });
 
+test('CLI completion waits 30s after success and respects transient retries', async t => {
+  const clock = createFakeClock();
+  let finish;
+  let calls = 0;
+  const scheduler = createQuotaScheduler({
+    ...clock, random: () => .5, isCli: () => true, initialActive: true,
+    fetcher: () => new Promise(resolve => { calls++; finish = resolve; }),
+  });
+  t.after(() => scheduler.dispose());
+  await clock.advance(6420);
+  scheduler.notifyCompletion();
+  await clock.advance(1580);
+  finish({ ok: true });
+  await clock.flush();
+  await clock.advance(29_999);
+  assert.equal(calls, 1);
+  await clock.advance(1);
+  assert.equal(calls, 2);
+  for (const delay of [30_000, 120_000, 300_000, 600_000]) {
+    finish({ ok: false, kind: 'transient', reason: 'cli_timeout' });
+    await clock.flush();
+    const before = calls;
+    scheduler.notifyCompletion();
+    await clock.advance(delay - 1);
+    assert.equal(calls, before);
+    await clock.advance(1);
+    assert.equal(calls, before + 1);
+  }
+  finish({ ok: true });
+  await clock.flush();
+  scheduler.requestManualRefresh();
+  assert.equal(calls, 7);
+  finish({ ok: true });
+});
+
 test('missing CLI and sign-in retry every 15s, then resume normal polling after login', async t => {
   const clock = createFakeClock();
   let result = { ok: false, kind: 'transient', reason: 'cli_missing' };

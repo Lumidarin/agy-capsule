@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { pickCliPath, savedCliPath } from '../agy-capsule/sidecars/agy_capsule/quota_picker.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -174,6 +175,45 @@ test('missing PATH entry retries the official Windows executable without shell o
   assert.deepEqual(result, { ok: true, quotaGroups: [] });
 });
 
+test('CLI fallback searches platform install locations only after ENOENT', async () => {
+  for (const [platform, env, expected] of [
+    ['win32', { UserProfile: 'C:\\Me', localappdata: 'C:\\Local' },
+      ['agy', 'C:\\Local\\agy\\bin\\agy.exe', 'C:\\Me\\.gemini\\bin\\agy.exe']],
+    ['linux', { HOME: '/me' }, ['agy', '/me/.local/bin/agy', '/me/.gemini/bin/agy', '/usr/local/bin/agy']],
+    ['darwin', { HOME: '/me' }, ['agy', '/me/.local/bin/agy', '/me/.gemini/bin/agy', '/opt/homebrew/bin/agy', '/usr/local/bin/agy']],
+  ]) {
+    const calls = [];
+    const result = await loadQuotaFromCli({ platform, env, existsSyncImpl: () => true,
+      execFileImpl(file, args, opts, cb) {
+        calls.push([file, opts.timeout]);
+        if (file === expected.at(-1)) cb(null, '{"command":{"data":{"groups":[]}}}');
+        else cb({ code: 'ENOENT' });
+      },
+    });
+    assert.deepEqual(calls, expected.map(file => [file, 30_000]));
+    assert.equal(result.ok, true);
+  }
+});
+
+test('explicit CLI path is exclusive and auth failures stop discovery', async () => {
+  for (const [path, expected, reason] of [
+    ['工具\\agy.exe', [], 'cli_path'],
+    [' D:\\我的 工具\\agy.exe ', ['D:\\我的 工具\\agy.exe'], 'cli_path'],
+    ['', ['agy'], 'cli_auth'],
+  ]) {
+    const calls = [];
+    const result = await loadQuotaFromCli({ platform: 'win32', env: { agy_cli_path: path, USERPROFILE: 'C:\\Me' },
+      existsSyncImpl: () => true, execFileImpl(file, args, opts, cb) {
+        calls.push(file);
+        if (path) cb({ code: 'ENOENT' });
+        else cb({ code: 1 }, '', 'Please sign in first');
+      },
+    });
+    assert.deepEqual(calls, expected);
+    assert.equal(result.reason, reason);
+  }
+});
+
 test('missing installation and CLI failures expose bounded codes without leaking stderr', async () => {
   let attempts = 0;
   const missing = await loadQuotaFromCli({
@@ -197,6 +237,26 @@ test('missing installation and CLI failures expose bounded codes without leaking
   }
 });
 
+test('native CLI selection persists locally, ignores cancellation and rejects unrelated files', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-picker-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = join(dir, 'cli-path.txt');
+  const file = join(dir, process.platform === 'win32' ? 'agy.exe' : 'agy');
+  writeFileSync(file, '');
+  const choose = stdout => pickCliPath({ store, dialog: async () => ({ stdout }) });
+  assert.equal(await choose(file), true);
+  assert.equal(await choose(''), false);
+  await assert.rejects(choose(store));
+  assert.equal(savedCliPath(store), file);
+  let invoked;
+  await loadQuotaFromCli({ env: {}, selectedPath: savedCliPath(store),
+    execFileImpl(path, args, opts, cb) { invoked = path; cb(null, '{"command":{"data":{"groups":[]}}}'); },
+  });
+  assert.equal(invoked, file);
+  rmSync(file);
+  assert.equal(savedCliPath(store), '');
+});
+
 test('missing quota CLI has an actionable footer note in every locale', () => {
   const presentation = createPresentation();
   for (const language of ['en', 'zh-CN', 'zh-TW']) {
@@ -216,6 +276,7 @@ test('missing quota CLI has an actionable footer note in every locale', () => {
     for (const error of ['cli_missing', 'cli_auth', 'cli_timeout', 'cli_output', 'cli_failed']) {
       const html = toView({ prefs, quotaGroups: [], quotaCliError: error }).quotaHtml;
       assert.equal(html.split('data-quota-retry').length, 2);
+      assert.equal(html.includes('data-quota-pick'), error === 'cli_missing');
       assert.ok(html.includes('>' + labels.quotaRetry + '</button>'));
       if (error === 'cli_missing') assert.match(html, /agy login.*<button.*<\/button>.*(?:Desktop direct|桌面版直)/);
     }

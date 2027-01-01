@@ -429,6 +429,8 @@ test('Windows desktop pet enables click-through for fullscreen/game windows and 
     $mon = New-Object AgyPetNative+RECT; $mon.Left = 0; $mon.Top = 0; $mon.Right = 2560; $mon.Bottom = 1600
     $work = New-Object AgyPetNative+RECT; $work.Left = 0; $work.Top = 0; $work.Right = 2560; $work.Bottom = 1540
     $rFull = New-Object AgyPetNative+RECT; $rFull.Left = 0; $rFull.Top = 0; $rFull.Right = 2560; $rFull.Bottom = 1600
+    $leftMon = New-Object AgyPetNative+RECT; $leftMon.Left = -1920; $leftMon.Bottom = 1080
+    $spanning = New-Object AgyPetNative+RECT; $spanning.Left = -1920; $spanning.Right = 2560; $spanning.Bottom = 1600
     $rMax = New-Object AgyPetNative+RECT; $rMax.Left = 0; $rMax.Top = 0; $rMax.Right = 2560; $rMax.Bottom = 1540
     $petR = New-Object AgyPetNative+RECT; $petR.Left = 2200; $petR.Top = 1300; $petR.Right = 2400; $petR.Bottom = 1500
     $clipFull = New-Object AgyPetNative+RECT; $clipFull.Left = 0; $clipFull.Top = 0; $clipFull.Right = 2560; $clipFull.Bottom = 1600
@@ -459,6 +461,8 @@ test('Windows desktop pet enables click-through for fullscreen/game windows and 
 
     [pscustomobject]@{
       borderlessGame = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $work, $false, 2)
+      spansPetMonitor = [AgyPetNative]::IsRectCoveringMonitor($spanning, $leftMon, $leftMon, $false, 5)
+      otherMonitorOnly = [AgyPetNative]::IsRectCoveringMonitor($rFull, $leftMon, $leftMon, $false, 3)
       normalMaximized = [AgyPetNative]::IsRectCoveringMonitor($rMax, $mon, $work, $true, 5)
       autoHideNormalMax = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $mon, $true, 5)
       autoHideBorderless = [AgyPetNative]::IsRectCoveringMonitor($rFull, $mon, $mon, $false, 5)
@@ -495,6 +499,8 @@ test('Windows desktop pet enables click-through for fullscreen/game windows and 
   const out = JSON.parse(res.stdout.trim().split(/\r?\n/).at(-1));
   assert.deepEqual(out, {
     borderlessGame: true,
+    spansPetMonitor: true,
+    otherMonitorOnly: false,
     normalMaximized: false,
     autoHideNormalMax: false,
     autoHideBorderless: true,

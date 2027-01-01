@@ -203,14 +203,15 @@ public static class AgyPetNative {
         }
 
         // 3. Exclusive D3D or borderless fullscreen foreground app covering the pet's monitor (even when cursor is visible for game menus).
-        if (!sameMonitor || !IsWindowVisible(fg) || IsIconic(fg) || IsCloaked(fg)) return false;
+        if (petMon == IntPtr.Zero || !IsWindowVisible(fg) || IsIconic(fg) || IsCloaked(fg)) return false;
 
         int quns = 0;
         try { SHQueryUserNotificationState(out quns); } catch { quns = 0; }
-        if (quns == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
+        if (sameMonitor && quns == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
 
         var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
-        if (!GetMonitorInfo(fgMon, ref mi)) return false;
+        // A spanning game may have its largest intersection on another display.
+        if (!GetMonitorInfo(petMon, ref mi)) return false;
 
         RECT fgRect;
         if (DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, out fgRect, Marshal.SizeOf(typeof(RECT))) != 0) {
@@ -661,12 +662,11 @@ function Sync-PetClickThrough {
     $menuOpenNow = $face.ContextMenu -and $face.ContextMenu.IsOpen
     $want = (-not $win.IsActive) -and (-not $script:petDragging) -and (-not $menuOpenNow) -and [AgyPetNative]::ShouldClickThrough($hwnd)
     if ($want -eq $script:clickThrough) { return }
-    $script:clickThrough = $want
-    if ($want -and $null -ne $script:dragStart) {
+    $script:clickThrough = [AgyPetNative]::SetClickThrough($hwnd, $want)
+    if ($script:clickThrough -and $null -ne $script:dragStart) {
         $script:dragStart = $null
         try { $face.ReleaseMouseCapture() } catch { }
     }
-    [void][AgyPetNative]::SetClickThrough($hwnd, $want)
     Update-Chrome
     if ($petAtlas) { Update-AtlasPet }
 }

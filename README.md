@@ -20,6 +20,15 @@
   悬停看详情，点击固定面板。上图依次展示上下文、额度和请求失败。
 </p>
 
+> [!WARNING]
+> **使用风险与条款说明**
+>
+> Google 开发者论坛的[官方答复](https://discuss.ai.google.dev/t/terms-of-service-clarification-before-installing-a-local-ui-telemetry-plugin-rmvdesi-obsidian-prism/207035/2)已明确：通过 CDP 注入界面（`--remote-debugging-port`）与轮询私有内部 RPC 均不符合 [Antigravity 服务条款](https://antigravity.google/terms/)（即使不提取 OAuth、不代理模型），存在暂停 Antigravity 访问权限的风险。请自行评估后使用。
+>
+> - **已改走官方接口**：额度轮询已默认改为官方 `agy usage --json`（`RPC` 改为需手动切换的可选项）；桌宠已移除 `ConversationService` 私有调用，仅使用宿主官方 `agentapi`。
+> - **仍涉及边界的部分**：底栏胶囊、增强模型菜单、启动面板与背景壁纸仍依赖 CDP 注入（开启注入时，每个宿主会话还会校验一次本地语言服务来源，失败时会退避重试）。
+> - **合规替代**：Antigravity 桌面版 v2.38+ 已在 `Settings > Appearance > Advanced Settings > Chat Layout` 提供原生上下文与额度指示器，配色与壁纸可使用官方原生主题插件。
+
 **VS Code 预览版**：[下载 0.2.12 VSIX](https://github.com/Lumidarin/agy-capsule/releases/download/v1.9.0/agy-capsule-ide-0.2.12.vsix)，按[启动说明](./ide/README.md#vs-code-桌面版)开启侧栏胶囊。桌面版更新不会自动安装扩展。
 
 使用的是 **Antigravity IDE 独立编辑器** 或 **VS Code 的 Google Antigravity 侧栏**？两者共用 `agy-capsule-ide`，见 [安装与使用](./ide/README.md)。独立 IDE 也可通过 [Open VSX](https://open-vsx.org/extension/lumidarin/agy-capsule-ide/) 安装。下文介绍桌面 App 版。

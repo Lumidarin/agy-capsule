@@ -20,6 +20,15 @@
   Hover for details. Click to pin a panel. The demo cycles through context, quota and a failed request.
 </p>
 
+> [!WARNING]
+> **Terms of Service & Risk Notice**
+>
+> An [official reply on the Google developer forum](https://discuss.ai.google.dev/t/terms-of-service-clarification-before-installing-a-local-ui-telemetry-plugin-rmvdesi-obsidian-prism/207035/2) clarifies that CDP UI injection (`--remote-debugging-port`) and polling private internal RPCs are not permitted under the [Antigravity Terms of Service](https://antigravity.google/terms/)—even without extracting OAuth tokens or proxying models—and may risk suspension of Antigravity access. Use at your own discretion.
+>
+> - **Moved to official interfaces:** Quota polling now defaults to the official `agy usage --json` CLI (`RPC` remains an opt-in setting). The desktop pet no longer calls `ConversationService` and uses the host's official `agentapi` command.
+> - **Remaining boundary:** Footer capsules, the enhanced model menu, the launch panel, and background wallpapers still rely on CDP injection (when active, origin verification also checks the local language server once per host session on success, retrying with backoff on failure).
+> - **Official alternatives:** Antigravity Desktop v2.38+ includes a built-in **Context and quota indicator** under `Settings > Appearance > Advanced Settings > Chat Layout`, and colors/wallpapers can be customized with native theme plugins.
+
 **VS Code Preview**: [Download the 0.2.12 VSIX](https://github.com/Lumidarin/agy-capsule/releases/download/v1.9.0/agy-capsule-ide-0.2.12.vsix) and follow the [launch instructions](./ide/README.md#vs-code-desktop). Desktop updates do not install the extension.
 
 Using **standalone Antigravity IDE** or **Google Antigravity in VS Code**? Both use the same `agy-capsule-ide` extension. See the [installation guide](./ide/README.md), or use [Open VSX](https://open-vsx.org/extension/lumidarin/agy-capsule-ide/) for Standalone. The rest of this page describes the desktop App.

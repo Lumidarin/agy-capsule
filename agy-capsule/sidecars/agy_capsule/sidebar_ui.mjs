@@ -7,7 +7,7 @@ import { createMotionThemes } from './motion_themes.mjs';
 import { createVersionPanel } from './version_ui.mjs';
 import { BUBBLE_COLOR_PRESETS } from './bubble_colors.mjs';
 
-export const PANEL_VERSION = 192;
+export const PANEL_VERSION = 193;
 const presentation = createPresentation();
 
 const PV_SVG = {
@@ -1702,6 +1702,10 @@ export function createSidebarHtml({ version: CURRENT_VERSION, releasesUrl: RELEA
     ])}
     ${renderCheckCard({ id: 'setting-hide-unavailable-quota', key: 'hideUnavailableQuota', checked: DEFAULT_SETTINGS.hideUnavailableQuota })}
     ${renderCheckCard({ id: 'setting-highlight-active-model', key: 'highlightActiveModel', checked: false })}
+    ${!ide ? renderPickCard('quotaSource', [
+      ['cli', 'quotaSourceCli', '<span data-i18n="quotaSourceCli"></span>'],
+      ['rpc', 'quotaSourceRpc', '<span data-i18n="quotaSourceRpc"></span>'],
+    ], { tip: 'quotaSourceTip' }) : ''}
     ${!ide ? `<div class="setting-card metric-setting" data-setting-card="showGeminiResets" data-checked="${DEFAULT_SETTINGS.showGeminiResets}">
       <div class="setting-head setting-pair-head">
         <div class="setting-pair-item">

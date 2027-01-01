@@ -29,7 +29,9 @@ export function desktopPetTurnState(id, snapshot) {
 function conversationIdOf(result) {
   return [result, result?.conversationId, result?.conversation_id, result?.cascadeId, result?.cascade_id,
     result?.trajectoryId, result?.trajectory_id, result?.id, result?.conversation?.id,
-    result?.conversation?.conversationId, result?.response?.conversationId].find(isConversationId);
+    result?.conversation?.conversationId, result?.response?.conversationId,
+    result?.response?.newConversation?.conversationId, result?.response?.newConversation?.conversation_id,
+    result?.newConversation?.conversationId].find(isConversationId);
 }
 
 export function createDesktopPet({

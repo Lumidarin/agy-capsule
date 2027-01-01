@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -95,12 +95,16 @@ test('App quota hides on explicit empty summary (e.g. custom gateway) but stays 
   const root = mkdtempSync(join(tmpdir(), 'agy-quota-hide-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const saved = {
+    home: process.env.HOME,
+    userProfile: process.env.USERPROFILE,
     dir: process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR,
     addr: process.env.ANTIGRAVITY_LS_ADDRESS,
     csrf: process.env.ANTIGRAVITY_CSRF_TOKEN,
   };
   t.after(() => {
     for (const [key, val] of [
+      ['HOME', saved.home],
+      ['USERPROFILE', saved.userProfile],
       ['ANTIGRAVITY_EXECUTABLE_DATA_DIR', saved.dir],
       ['ANTIGRAVITY_LS_ADDRESS', saved.addr],
       ['ANTIGRAVITY_CSRF_TOKEN', saved.csrf],
@@ -109,6 +113,11 @@ test('App quota hides on explicit empty summary (e.g. custom gateway) but stays 
       else process.env[key] = val;
     }
   });
+  const settingsDir = join(root, '.gemini', 'config', 'agy-capsule');
+  mkdirSync(settingsDir, { recursive: true });
+  writeFileSync(join(settingsDir, 'settings.json'), JSON.stringify({ quotaSource: 'rpc' }));
+  process.env.HOME = root;
+  process.env.USERPROFILE = root;
   process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = root;
   process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:55828';
   process.env.ANTIGRAVITY_CSRF_TOKEN = 'test-csrf';

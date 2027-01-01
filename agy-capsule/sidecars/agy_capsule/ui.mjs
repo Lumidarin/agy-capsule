@@ -65,6 +65,10 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       sidebarStats: 'Statistics', sidebarSettings: 'Settings', sidebarFx: 'Models', sidebarNavigation: 'Sidebar view',
       settingsLanguage: 'Settings language', modelEffortPicker: 'Enhanced model capsule', nativeModelCapsule: 'Revert to native model capsule', nativeModelCapsuleTip: 'Reverting temporarily disables all features on this page.', hideModelTags: 'Hide model tags', hideDefaultEffort: 'Hide default effort', customizeModelList: 'Customize models', modelPickerEmpty: 'Enable the footer capsule and open an existing conversation to list its models.', modelPickerUnconfirmed: 'Selection unconfirmed. Check the native menu.', highlightActiveModel: 'Highlight active model', childRequestModel: 'Model used in the last request',
       hideUnavailableQuota: 'Hide absent quota windows',
+      quotaSource: 'Quota source',
+      quotaSourceCli: 'CLI',
+      quotaSourceRpc: 'RPC',
+      quotaSourceTip: 'CLI (default) polls quota via official "agy usage --json" (requires agy installed & signed in; no automatic pay-as-you-go hiding or multi-account hash). When CDP footer injection is enabled, one local language-server check still runs per host session to verify origin. RPC polls the local private endpoint (lower spawn overhead, supports pay-as-you-go detection and account isolation). No silent fallback.',
       showGeminiResets: 'Show Gemini reset updates',
       showGeminiResetsSource: 'Source link',
       showGeminiResetsTip: 'Automatically checks gemini-resets.com while active. Pin the quota panel to open the original posts.',
@@ -251,6 +255,10 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       sidebarStats: '统计', sidebarSettings: '设置', sidebarFx: '模型', sidebarNavigation: 'Sidebar 页面',
       settingsLanguage: '设置语言', modelEffortPicker: '优化模型胶囊', nativeModelCapsule: '退回原生模型胶囊', nativeModelCapsuleTip: '退回后本页所有功能均暂时失效', hideModelTags: '隐藏模型标签', hideDefaultEffort: '隐藏默认强度', customizeModelList: '定制模型列表', modelPickerEmpty: '请启用底栏胶囊并打开已有对话，以列出该对话可用的模型。', modelPickerUnconfirmed: '尚未确认切换，请查看原生菜单。', highlightActiveModel: '突出当前模型', childRequestModel: '最近一次请求使用的模型',
       hideUnavailableQuota: '隐藏不存在的配额',
+      quotaSource: '额度来源',
+      quotaSourceCli: 'CLI',
+      quotaSourceRpc: 'RPC',
+      quotaSourceTip: 'CLI（默认）通过官方 agy usage --json 轮询额度（需本机安装并登录 agy；暂不支持按量计费自动隐藏与多账号哈希隔离）。开启底栏 CDP 注入时，每个宿主会话仍会做一次本地语言服务校验以确认来源。RPC 直接轮询本地私有接口（无子进程开销，支持按量计费识别与多账号隔离）。两者不会静默回退。',
       showGeminiResets: '显示 Gemini 重置动态',
       showGeminiResetsSource: '显示来源链接',
       showGeminiResetsTip: '窗口活跃时自动查询 gemini-resets.com。点击固定额度面板后可打开原帖。',
@@ -437,6 +445,10 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       sidebarStats: '統計', sidebarSettings: '設定', sidebarFx: '模型', sidebarNavigation: 'Sidebar 頁面',
       settingsLanguage: '設定語言', modelEffortPicker: '最佳化模型膠囊', nativeModelCapsule: '退回原生模型膠囊', nativeModelCapsuleTip: '退回後本頁所有功能均暫時失效', hideModelTags: '隱藏模型標籤', hideDefaultEffort: '隱藏預設強度', customizeModelList: '自訂模型清單', modelPickerEmpty: '請啟用底欄膠囊並開啟已有對話，以列出該對話可用的模型。', modelPickerUnconfirmed: '尚未確認切換，請查看原生選單。', highlightActiveModel: '突出目前模型', childRequestModel: '最近一次請求使用的模型',
       hideUnavailableQuota: '隱藏不存在的配額',
+      quotaSource: '額度來源',
+      quotaSourceCli: 'CLI',
+      quotaSourceRpc: 'RPC',
+      quotaSourceTip: 'CLI（預設）透過官方 agy usage --json 輪詢額度（需本機安裝並登入 agy；暫不支援按量計費自動隱藏與多帳號雜湊隔離）。開啟底欄 CDP 注入時，每個宿主會話仍會做一次本機語言服務校驗以確認來源。RPC 直接輪詢本機私有介面（無子行程開銷，支援按量計費識別與多帳號隔離）。兩者不會靜默回退。',
       showGeminiResets: '顯示 Gemini 重設動態',
       showGeminiResetsSource: '顯示來源連結',
       showGeminiResetsTip: '視窗作用中時自動查詢 gemini-resets.com。點擊固定額度面板後可開啟原文。',
@@ -1140,7 +1152,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 114, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
+  return { version: 115, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
 }
 
-export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 114) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;
+export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 115) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

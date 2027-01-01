@@ -90,7 +90,7 @@ test('pet targets the displayed project, tracks its new chat, and closes with th
   action({ action: 'send', projectId: 'project-b', message: 'double click' });
   assert.deepEqual(sends, [['--model example\n中文', 'project-b']]);
   context.conversationId = second;
-  resolveCreation({ conversation_id: created });
+  resolveCreation({ response: { newConversation: { prompt: '--model example\n中文', conversationId: created } } });
   await setImmediate();
   assert.equal(received.at(-2).result, 'sent');
   assert.equal(received.at(-1).state, 'queued');

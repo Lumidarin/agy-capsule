@@ -28,6 +28,7 @@ import { PET_STATES, buildPetView, createPetImageStore, petSignature, readPetIma
 import { CURRENT_VERSION, RELEASES_URL, VERSION_ROUTE, createVersionChecker } from './version_check.mjs';
 import { createPluginUpdater, UPDATE_ROUTE } from './version_update.mjs';
 import { classifyQuotaFailure, createQuotaScheduler } from './quota_scheduler.mjs';
+import { loadQuotaFromCli } from './quota_cli.mjs';
 import { createQuotaExporter } from './quota_export.mjs';
 import { createQuotaHistory, hashAccountKey } from './quota_history.mjs';
 import { createResetFeed } from './gemini_resets.mjs';
@@ -202,6 +203,8 @@ let quotaManaged = false;
 let deckPageActive = false;
 let cachedAccountId = '';
 let accountLookupDone = false;
+let quotaSourceEpoch = 0;
+let pendingQuotaSourceRefresh = false;
 const resetFeed = createResetFeed();
 function resetFeedEnabled() {
   const prefs = settingsStore.read();
@@ -213,82 +216,118 @@ const SIDEBAR_ACTIVE_TTL_MS = 3500;
 const convTurnState = new Map();
 
 async function loadQuotaOnce() {
-  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
-  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
-  if (!lsAddr || !csrf) return { ok: false, kind: 'transient' };
-  const request = method => loopbackFetch(`http://${lsAddr}/exa.language_server_pb.LanguageServerService/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-codeium-csrf-token': csrf },
-    body: '{}',
-    signal: AbortSignal.timeout(3000),
-  });
-  try {
-    const res = await request('RetrieveUserQuotaSummary');
-    if (!res.ok) {
-      let body = null;
-      try { body = await res.json(); } catch {}
-      return { ok: false, kind: classifyQuotaFailure({ status: res.status, body }), status: res.status, body };
+  const prefs = settingsStore.read();
+  const source = prefs.quotaSource === 'rpc' ? 'rpc' : 'cli';
+  const startEpoch = quotaSourceEpoch;
+  const isSuperseded = () => {
+    const current = settingsStore.read().quotaSource === 'rpc' ? 'rpc' : 'cli';
+    return startEpoch !== quotaSourceEpoch || current !== source;
+  };
+  const supersededResult = () => {
+    if (pendingQuotaSourceRefresh && quotaManaged) {
+      setTimeout(() => {
+        if (!pendingQuotaSourceRefresh || !quotaManaged) return;
+        pendingQuotaSourceRefresh = false;
+        quotaScheduler.requestManualRefresh();
+      }, 0).unref?.();
     }
-    const data = await res.json();
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      return { ok: false, kind: 'transient' };
+    return { ok: false, superseded: true };
+  };
+  let quotaGroups = [];
+  let cloudPaygo = false;
+
+  if (source === 'cli') {
+    const cliResult = await loadQuotaFromCli();
+    if (isSuperseded()) return supersededResult();
+    if (!cliResult.ok) return cliResult;
+    quotaGroups = cliResult.quotaGroups;
+    cloudPaygo = false;
+  } else {
+    const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+    const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+    if (!lsAddr || !csrf) return { ok: false, kind: 'transient' };
+    const request = method => loopbackFetch(`http://${lsAddr}/exa.language_server_pb.LanguageServerService/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-codeium-csrf-token': csrf },
+      body: '{}',
+      signal: AbortSignal.timeout(3000),
+    });
+    try {
+      const res = await request('RetrieveUserQuotaSummary');
+      if (isSuperseded()) return supersededResult();
+      if (!res.ok) {
+        let body = null;
+        try { body = await res.json(); } catch {}
+        if (isSuperseded()) return supersededResult();
+        return { ok: false, kind: classifyQuotaFailure({ status: res.status, body }), status: res.status, body };
+      }
+      const data = await res.json();
+      if (isSuperseded()) return supersededResult();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return { ok: false, kind: 'transient' };
+      }
+      const groups = data?.response?.groups ?? data?.groups;
+      quotaGroups = Array.isArray(groups) ? groups : [];
+      if (quotaGroups.length === 0) {
+        // A missing summary alone is not a billing-mode signal. The local user
+        // status identifies Cloud pay-as-you-go separately from subscriptions.
+        cloudPaygo = cachedQuota?.cloudPaygo ?? false;
+        try {
+          const status = await request('GetUserStatus');
+          if (status.ok) {
+            const statusJson = await status.json();
+            if (isSuperseded()) return supersededResult();
+            cloudPaygo = statusJson?.userStatus?.userTier?.id === 'agy-business-paygo-tier';
+            const rawId = statusJson?.userStatus?.email || statusJson?.userStatus?.userId || '';
+            if (rawId) cachedAccountId = hashAccountKey(rawId);
+            accountLookupDone = true;
+          }
+        } catch {} // Optional detection must not restart the sidecar.
+      } else if (prefs.showQuotaHistory === true && !accountLookupDone) {
+        accountLookupDone = true;
+        try {
+          const status = await request('GetUserStatus');
+          if (status.ok) {
+            const statusJson = await status.json();
+            if (isSuperseded()) return supersededResult();
+            const rawId = statusJson?.userStatus?.email || statusJson?.userStatus?.userId || '';
+            if (rawId) cachedAccountId = hashAccountKey(rawId);
+          }
+        } catch {} // Account hash isolation is best-effort and never blocks quota updates.
+      }
+    } catch (error) {
+      if (isSuperseded()) return supersededResult();
+      return { ok: false, kind: classifyQuotaFailure({ error }), error };
     }
-    const groups = data?.response?.groups ?? data?.groups;
-    const quotaGroups = Array.isArray(groups) ? groups : [];
-    let cloudPaygo = false;
-    const prefs = settingsStore.read();
-    if (quotaGroups.length === 0) {
-      // A missing summary alone is not a billing-mode signal. The local user
-      // status identifies Cloud pay-as-you-go separately from subscriptions.
-      cloudPaygo = cachedQuota?.cloudPaygo ?? false;
-      try {
-        const status = await request('GetUserStatus');
-        if (status.ok) {
-          const statusJson = await status.json();
-          cloudPaygo = statusJson?.userStatus?.userTier?.id === 'agy-business-paygo-tier';
-          const rawId = statusJson?.userStatus?.email || statusJson?.userStatus?.userId || '';
-          if (rawId) cachedAccountId = hashAccountKey(rawId);
-          accountLookupDone = true;
-        }
-      } catch {} // Optional detection must not restart the sidecar.
-    } else if (prefs.showQuotaHistory === true && !accountLookupDone) {
-      accountLookupDone = true;
-      try {
-        const status = await request('GetUserStatus');
-        if (status.ok) {
-          const statusJson = await status.json();
-          const rawId = statusJson?.userStatus?.email || statusJson?.userStatus?.userId || '';
-          if (rawId) cachedAccountId = hashAccountKey(rawId);
-        }
-      } catch {} // Account hash isolation is best-effort and never blocks quota updates.
-    }
-    const firstQuota = cachedQuota === null;
-    if (deckPageActive && resetFeedEnabled()) {
-      const recovered = quotaGroups.some(group => {
-        const prev = cachedQuota.quotaGroups.find(g => g.displayName === group.displayName);
-        return group.buckets?.some(bucket => {
-          const old = prev?.buckets?.find(b => b.window === bucket.window);
-          return bucket.remainingFraction === 1 && old?.remainingFraction < 1 && Date.parse(old.resetTime) > Date.now() + 60000;
-        });
-      });
-      if (recovered) void resetFeed.refresh({ recovered });
-    }
-    cachedQuota = { quotaGroups, cloudPaygo, hideQuota: quotaGroups.length === 0 };
-    lastQuotaSuccessAt = Date.now();
-    // Export / record only the existing successful observation; disk failures must not
-    // affect quota scheduling, cache state or upstream retry decisions.
-    if (prefs.exportQuotaJson === true) quotaExporter.publish(groups, lastQuotaSuccessAt);
-    if (prefs.showQuotaHistory === true) {
-      quotaHistory.record(quotaGroups, lastQuotaSuccessAt, {
-        accountId: cachedAccountId || 'default',
-        cloudPaygo,
-      });
-    }
-    if (firstQuota) void deckInjector?.tick?.();
-    return { ok: true, quota: cachedQuota };
-  } catch (error) {
-    return { ok: false, kind: classifyQuotaFailure({ error }), error };
   }
+
+  if (isSuperseded()) return supersededResult();
+  const firstQuota = cachedQuota === null;
+  if (deckPageActive && resetFeedEnabled()) {
+    const recovered = quotaGroups.some(group => {
+      const prev = cachedQuota.quotaGroups.find(g => g.displayName === group.displayName);
+      return group.buckets?.some(bucket => {
+        const old = prev?.buckets?.find(b => b.window === bucket.window);
+        return bucket.remainingFraction === 1 && old?.remainingFraction < 1 && Date.parse(old.resetTime) > Date.now() + 60000;
+      });
+    });
+    if (recovered) void resetFeed.refresh({ recovered });
+  }
+  cachedQuota = { quotaGroups, cloudPaygo, hideQuota: quotaGroups.length === 0 };
+  lastQuotaSuccessAt = Date.now();
+  // Re-read settings after awaiting the fetch so toggles made mid-flight are respected.
+  const latestPrefs = settingsStore.read();
+  // Export / record only the existing successful observation; disk failures must not
+  // affect quota scheduling, cache state or upstream retry decisions.
+  if (latestPrefs.exportQuotaJson === true) quotaExporter.publish(quotaGroups, lastQuotaSuccessAt);
+  if (latestPrefs.showQuotaHistory === true) {
+    quotaHistory.record(quotaGroups, lastQuotaSuccessAt, {
+      accountId: cachedAccountId || 'default',
+      cloudPaygo,
+    });
+  }
+  if (firstQuota) void deckInjector?.tick?.();
+  return { ok: true, quota: cachedQuota };
 }
 
 const quotaScheduler = createQuotaScheduler({
@@ -789,7 +828,6 @@ let sshBridge = null;
 let petPanelContext = null;
 let petMetadataLookup = null;
 let petLastProjectId = '';
-let petRecentProjectChecked = false;
 const petProjectByConv = new Map();
 
 const sidecarOwnProjectId = (() => {
@@ -804,28 +842,16 @@ const sidecarOwnProjectId = (() => {
 
 const isRealProjectId = value => isProjectId(value) && value !== sidecarOwnProjectId;
 
-async function fetchConversationService(method, payload) {
-  const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
-  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
-  if (!addr || !csrf) return null;
-  const res = await loopbackFetch(`http://${addr}/product.v1.ConversationService/${method}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Connect-Protocol-Version': '1',
-      'x-antigravity-csrf-token': csrf,
-    },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(4000),
-  });
-  return res.ok ? await res.json() : null;
-}
-
 function extractProjectId(result) {
   return [
     result?.metadata?.projectId, result?.metadata?.project_id,
     result?.projectId, result?.project_id,
     result?.conversation?.metadata?.projectId, result?.conversation?.projectId,
+    result?.response?.conversationMetadata?.metadata?.projectId,
+    result?.response?.conversationMetadata?.metadata?.project_id,
+    result?.response?.conversationMetadata?.projectId,
+    result?.response?.metadata?.projectId,
+    result?.conversationMetadata?.metadata?.projectId,
     result?.project?.id,
   ].find(isRealProjectId) || '';
 }
@@ -839,15 +865,9 @@ function lookupConversationProject(conversationId) {
   void (async () => {
     let project = '';
     try {
-      const conv = await fetchConversationService('GetConversation', { conversationId });
-      project = extractProjectId(conv);
+      const meta = await runAgentApi(['get-conversation-metadata', conversationId], { timeout: 5000 });
+      project = extractProjectId(meta);
     } catch {}
-    if (!project) {
-      try {
-        const meta = await runAgentApi(['get-conversation-metadata', conversationId], { timeout: 5000 });
-        project = extractProjectId(meta);
-      } catch {}
-    }
     if (project) {
       if (petProjectByConv.size > 100) petProjectByConv.clear();
       petProjectByConv.set(conversationId, project);
@@ -858,22 +878,6 @@ function lookupConversationProject(conversationId) {
       desktopPet?.sync();
     }
   })().finally(() => { lookup.busy = false; });
-}
-
-function lookupRecentProject() {
-  if (petRecentProjectChecked || petLastProjectId || !settingsStore.read().showDesktopPet) return;
-  petRecentProjectChecked = true;
-  void fetchConversationService('ListConversations', { pageSize: 10, includeArchived: false }).then(data => {
-    const conversations = Array.isArray(data?.conversations) ? data.conversations : [];
-    for (const conv of conversations) {
-      const project = extractProjectId(conv);
-      if (project) {
-        petLastProjectId = project;
-        desktopPet?.sync();
-        break;
-      }
-    }
-  }).catch(() => {});
 }
 
 function rememberPetPanelContext(conversationId, projectId) {
@@ -906,7 +910,6 @@ function getPetContext() {
   const convProject = isConversationId(conversationId) ? (petProjectByConv.get(conversationId) || '') : '';
   const envProject = isRealProjectId(process.env.ANTIGRAVITY_PROJECT_ID) ? process.env.ANTIGRAVITY_PROJECT_ID : '';
   const projectId = panelProject || convProject || petLastProjectId || envProject || '';
-  if (!projectId) lookupRecentProject();
   return { conversationId, projectId };
 }
 export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = process.env, notices = cdpNotice) {
@@ -949,13 +952,24 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     const prevPrefs = settingsStore.read();
     const wasExporting = prevPrefs.exportQuotaJson === true;
     const wasHistory = prevPrefs.showQuotaHistory === true;
+    const prevQuotaSource = prevPrefs.quotaSource === 'rpc' ? 'rpc' : 'cli';
     const prefs = settingsStore.update(data);
+    const nextQuotaSource = prefs.quotaSource === 'rpc' ? 'rpc' : 'cli';
+    const quotaSourceChanged = prevQuotaSource !== nextQuotaSource;
+    if (quotaSourceChanged) {
+      quotaSourceEpoch++;
+      cachedQuota = null;
+      lastQuotaSuccessAt = 0;
+      cachedAccountId = '';
+      accountLookupDone = false;
+      quotaCapsuleSnapshot = null;
+    }
     if (wasExporting && !prefs.exportQuotaJson) quotaExporter.clear();
     if (!wasExporting && prefs.exportQuotaJson && cachedQuota !== null && lastQuotaSuccessAt > 0) {
       quotaExporter.publish(cachedQuota.quotaGroups, lastQuotaSuccessAt);
     }
     if (wasHistory && prefs.showQuotaHistory !== true) quotaHistory.releaseMemory();
-    if (!wasHistory && prefs.showQuotaHistory === true && accountLookupDone && cachedQuota !== null && lastQuotaSuccessAt > 0) {
+    if (!wasHistory && prefs.showQuotaHistory === true && (nextQuotaSource === 'cli' || accountLookupDone) && cachedQuota !== null && lastQuotaSuccessAt > 0) {
       quotaHistory.record(cachedQuota.quotaGroups, lastQuotaSuccessAt, {
         accountId: cachedAccountId || 'default',
         cloudPaygo: cachedQuota.cloudPaygo === true,
@@ -963,6 +977,13 @@ export async function startPanel(loadSdk = () => import('sidecar_sdk'), env = pr
     }
     usageLifecycle.sync(prefs);
     syncQuotaActivity();
+    if (quotaSourceChanged && quotaManaged) {
+      if (quotaScheduler.getState().inFlight) pendingQuotaSourceRefresh = true;
+      else {
+        pendingQuotaSourceRefresh = false;
+        quotaScheduler.requestManualRefresh();
+      }
+    }
     desktopPet?.sync();
     void sshBridge?.sync?.();
     void deckInjector?.tick?.();
@@ -1052,16 +1073,7 @@ if (isMain && (process.env.ANTIGRAVITY_LS_ADDRESS || process.env.ANTIGRAVITY_SID
         const path = resolveConversationDb(id, false);
         return path ? conversationCache.read(path, true, true) : cloudTelemetryStore.read(id, true);
       },
-      newConversation: async (message, projectId) => {
-        try {
-          const created = await fetchConversationService('CreateConversation', {
-            ...(projectId ? { projectId } : {}),
-            prompt: [{ text: message }],
-          });
-          if (created) return created;
-        } catch {}
-        return runAgentApi(['new-conversation', '--', message], { projectId, timeout: 15_000 });
-      },
+      newConversation: (message, projectId) => runAgentApi(['new-conversation', '--', message], { projectId, timeout: 15_000 }),
       openConversation: injector.openConversation,
       disable: () => settingsStore.update({ showDesktopPet: false }),
     });

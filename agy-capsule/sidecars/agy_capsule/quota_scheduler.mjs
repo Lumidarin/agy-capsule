@@ -169,6 +169,12 @@ export function createQuotaScheduler(options = {}) {
         return result;
       }
 
+      if (result?.superseded) {
+        if (active) scheduleFallback(0);
+        emitUpdate();
+        return result;
+      }
+
       const kind = result?.kind || classifyQuotaFailure(result);
       if (kind === 'rate_limited') {
         pausedUntil = ts + rateLimitBackoffMs;

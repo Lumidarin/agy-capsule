@@ -290,3 +290,32 @@ test('runtime bundle serializes scheduler cleanly, quotaStaleNote formats paused
   assert.equal(paused.stale, true);
   assert.equal(paused.groups.length, 1);
 });
+
+test('superseded fetch reschedules immediately when active without counting errors', async () => {
+  const clock = createFakeClock();
+  let calls = 0;
+  const scheduler = createQuotaScheduler({
+    now: clock.now,
+    random: () => 0.5,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    fetcher: async () => {
+      calls++;
+      if (calls === 1) return { ok: false, superseded: true };
+      return { ok: true };
+    },
+  });
+
+  scheduler.setActive(true);
+  await clock.flush();
+  assert.equal(calls, 1);
+  assert.equal(scheduler.getState().consecutiveErrors, 0);
+  assert.equal(scheduler.getState().paused, false);
+  assert.deepEqual(clock.pendingDelays(), [0]);
+
+  await clock.advance(0);
+  assert.equal(calls, 2);
+  assert.deepEqual(clock.pendingDelays(), [60_000]);
+
+  scheduler.dispose();
+});

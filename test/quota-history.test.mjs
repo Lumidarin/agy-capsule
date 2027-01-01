@@ -273,6 +273,7 @@ test('server records quota history incrementally only when enabled and exposes P
   const historyFile = join(home, '.gemini', 'config', 'agy-capsule', 'quota-history.json');
   const settingsRoute = routes.get('POST /api/settings');
   const historyRoute = routes.get('POST /api/quota-history');
+  settingsRoute({ quotaSource: 'rpc' });
 
   assert.deepEqual(historyRoute({}), { enabled: false });
   await inspectConversation();

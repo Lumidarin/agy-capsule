@@ -104,6 +104,7 @@ test('sidecar settings and existing quota refresh drive export without a new req
   await startPanel(() => ({ SidecarApp }), { ANTIGRAVITY_SIDECAR_UI_TOKEN: 'fixture' });
   const file = join(home, '.gemini', 'config', 'agy-capsule', 'quota-export.json');
   const settings = routes.get('/api/settings');
+  settings({ quotaSource: 'rpc' });
   // Cold enable neither creates a file nor requests a quota observation.
   settings({ exportQuotaJson: true });
   assert.equal(requests, 0);
@@ -148,4 +149,25 @@ test('sidecar settings and existing quota refresh drive export without a new req
   mode = 'empty';
   await inspectConversation();
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { providers: [] });
+
+  // Disabling export while a refresh is in flight must not recreate quota-export.json.
+  let releaseDelayed;
+  mode = 'delayed';
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (url.endsWith('/RetrieveUserQuotaSummary')) {
+      requests++;
+      await new Promise(resolve => { releaseDelayed = resolve; });
+      return { ok: true, json: async () => ({ groups }) };
+    }
+    return origFetch(url);
+  };
+  now += 180_000;
+  const pending = inspectConversation();
+  while (!releaseDelayed) await new Promise(resolve => setImmediate(resolve));
+  settings({ exportQuotaJson: false });
+  assert.equal(existsSync(file), false);
+  releaseDelayed();
+  await pending;
+  assert.equal(existsSync(file), false, 'delayed completion must respect mid-flight disable');
 });

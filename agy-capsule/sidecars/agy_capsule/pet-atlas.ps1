@@ -121,7 +121,7 @@ function Update-AtlasPet([bool]$motion = [System.Windows.SystemParameters]::Clie
     if ($row -ne 0 -or -not $motion) { $script:petGreeting = $false }
     if ($script:petGreeting) {
         $row = 3
-    } elseif ($motion -and $row -eq 0 -and $state -in 'idle','completed' -and $face.IsLoaded) {
+    } elseif ($motion -and (-not $script:clickThrough) -and $row -eq 0 -and $state -in 'idle','completed' -and $face.IsLoaded) {
         $cursor = [System.Windows.Forms.Cursor]::Position
         $p = $face.PointFromScreen([System.Windows.Point]::new($cursor.X, $cursor.Y))
         $dx = $p.X - $face.ActualWidth / 2; $dy = $p.Y - $face.ActualHeight / 2

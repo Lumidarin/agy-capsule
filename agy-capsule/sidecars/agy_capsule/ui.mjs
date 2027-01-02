@@ -911,76 +911,68 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     }
     return { contextTone, contextTip, mode: 'none', visible: false, label: '', heading: '', detail: '', diagnostic: '', queueCount: 0, liveWaitSec: 0 };
   }
-  function alertConvKey(data = {}) {
-    return String(data?.conversationId || (typeof location !== 'undefined' ? location.pathname : '') || 'default');
+  // Keep only the last dismissed error and wait per conversation in this renderer.
+  const dismissedAlerts = new Map();
+  function alertConversation(data) {
+    return data.conversationId || globalThis.location?.pathname || 'default';
   }
-  function alertDismissKey(data = {}, mode = '') {
-    const stepKey = data?.turnSpeed?.userStepIndex ?? data?.turnQueue?.userStepIndex ?? data?.turnSpeed?.executionId ?? '';
-    if (mode === 'error') {
-      return `error|${stepKey}|${data?.requestError?.kind || ''}|${(data?.requestError?.diagnostic || '').slice(0, 120)}`;
+  function alertDismissKey(data, mode) {
+    const turn = data.turnSpeed?.executionId || (data.turnSpeed?.userStepIndex ?? data.turnQueue?.userStepIndex);
+    if (mode === 'queue') return turn ?? data.turnQueue?.waitingSinceMs ?? '';
+    const error = data.requestError;
+    if (mode === 'error' && error?.kind && error.kind !== 'none') {
+      return JSON.stringify([turn, error.requestIndex, error.kind, error.diagnostic, error.retryAfterSec]);
     }
-    if (mode === 'queue') {
-      return `queue|${stepKey !== '' ? stepKey : (data?.turnQueue?.waitingSinceMs || '')}`;
-    }
-    return '';
+    return null;
   }
-  function dismissAlert(convKey, alertKey) {
-    if (!alertKey) return;
-    const key = String(convKey || 'default');
-    const store = globalThis.__agyDismissedAlerts || (globalThis.__agyDismissedAlerts = new Map());
-    let set = store.get(key);
-    if (!set) {
-      set = new Set();
-      store.set(key, set);
-      if (store.size > 40) store.delete(store.keys().next().value);
-    }
-    set.add(alertKey);
+  function dismissAlert(data, mode) {
+    const key = alertDismissKey(data, mode);
+    if (key === null) return;
+    const id = alertConversation(data);
+    const record = dismissedAlerts.get(id) || {};
+    record[mode] = key;
+    dismissedAlerts.delete(id);
+    dismissedAlerts.set(id, record);
+    if (dismissedAlerts.size > 40) dismissedAlerts.delete(dismissedAlerts.keys().next().value);
   }
-  function isAlertDismissed(data = {}, mode = '') {
-    const alertKey = alertDismissKey(data, mode);
-    if (!alertKey) return false;
-    return Boolean(globalThis.__agyDismissedAlerts?.get?.(alertConvKey(data))?.has(alertKey));
+  function isAlertDismissed(data, mode) {
+    const key = dismissedAlerts.get(alertConversation(data))?.[mode];
+    return key !== undefined && key === alertDismissKey(data, mode);
   }
   function renderAlerts(root, data, prefs, t, nowMs = Date.now(), running = false) {
-    const view = alertView(data, prefs, t, nowMs, running);
+    const group = root.querySelector('[data-el="grpError"]');
+    const id = group && alertConversation(data);
+    const record = dismissedAlerts.get(id);
+    const errorDismissed = !!record?.error && record.error === alertDismissKey(data, 'error');
+    // A real recovery re-arms errors even if the setting is off. Navigation
+    // previews have no request sample yet and must leave the dismissal intact.
+    if (record?.error && data.requestError?.kind && !errorDismissed) {
+      delete record.error;
+      if (record.queue === undefined) dismissedAlerts.delete(id);
+    }
+    // A dismissed error no longer takes priority over an independent slow wait.
+    const view = alertView(data, errorDismissed ? { ...prefs, showRequestErrors: false } : prefs, t, nowMs, running);
     root.dataset.contextTone = view.contextTone;
     if (view.contextTip) for (const node of root.querySelectorAll('[data-context-tip="overview"]')) node.title += '\n' + view.contextTip;
     for (const node of root.querySelectorAll('[data-request-error]')) {
       node.textContent = view[node.dataset.requestError];
     }
-    const convKey = alertConvKey(data);
-    const alertKey = alertDismissKey(data, view.mode);
-    const store = globalThis.__agyDismissedAlerts;
-    const dismissedSet = store?.get?.(convKey);
-    if (dismissedSet) {
-      if (prefs.showRequestErrors !== false && (!data?.requestError?.kind || data.requestError.kind === 'none')) {
-        for (const k of [...dismissedSet]) if (k.startsWith('error|')) dismissedSet.delete(k);
-      }
-      if (view.mode === 'queue' && alertKey) {
-        for (const k of [...dismissedSet]) if (k.startsWith('queue|') && k !== alertKey) dismissedSet.delete(k);
-      }
-      if (dismissedSet.size === 0) store.delete(convKey);
-    }
-    const dismissed = Boolean(view.visible && alertKey && dismissedSet?.has(alertKey));
+    if (!group) return view;
+    const dismissed = view.mode === 'queue' ? isAlertDismissed(data, 'queue') : errorDismissed;
     const capsuleVisible = view.visible && !dismissed && prefs.showAlertCapsule !== false;
-    const group = root.querySelector('[data-el="grpError"]');
-    if (group) {
-      group.hidden = !capsuleVisible;
-      group.dataset.alertMode = capsuleVisible ? view.mode : 'none';
-      group.dataset.alertConv = convKey;
-      group.dataset.alertKey = alertKey;
-      const prefix = view.mode === 'queue' ? t.queueHeading : t.requestFailure;
-      const pill = group.querySelector('.dk-pill');
-      pill.setAttribute('aria-label', `${prefix}: ${view.label}`);
-      if (view.mode === 'queue') pill.removeAttribute('title');
-      else pill.title = [view.heading || view.label, view.detail, view.diagnostic].filter(Boolean).join('\n');
-      const dismissLabel = t.alertDismiss || 'Dismiss alert';
-      for (const btn of (group.querySelectorAll?.('[data-alert-dismiss]') || [])) {
-        btn.setAttribute('aria-label', dismissLabel);
-        btn.title = dismissLabel;
-      }
+    group.hidden = !capsuleVisible;
+    group.dataset.alertMode = capsuleVisible ? view.mode : 'none';
+    const prefix = view.mode === 'queue' ? t.queueHeading : t.requestFailure;
+    const pill = group.querySelector('.dk-pill');
+    pill.setAttribute('aria-label', `${prefix}: ${view.label}`);
+    if (view.mode === 'queue') pill.removeAttribute('title');
+    else pill.title = [view.heading || view.label, view.detail, view.diagnostic].filter(Boolean).join('\n');
+    const dismissLabel = t.alertDismiss || 'Dismiss alert';
+    for (const btn of (group.querySelectorAll?.('[data-alert-dismiss]') || [])) {
+      btn.setAttribute('aria-label', dismissLabel);
+      btn.title = dismissLabel;
     }
-    return group ? { ...view, visible: capsuleVisible, dismissed, alertKey, convKey } : { ...view, dismissed, alertKey, convKey };
+    return { ...view, visible: capsuleVisible, dismissed };
   }
   function generationText(g = {}, t = dictionaries.en) {
     const seconds = n => n !== null && n !== undefined && Number.isFinite(n) ? n.toFixed(1) + 's' : '—';
@@ -1226,7 +1218,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 119, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, alertConvKey, alertDismissKey, dismissAlert, isAlertDismissed, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
+  return { version: 119, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, dismissAlert, isAlertDismissed, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
 }
 
 export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 119) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

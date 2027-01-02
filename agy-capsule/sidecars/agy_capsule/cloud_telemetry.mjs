@@ -286,6 +286,11 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     completedAtMs: timedStep.finishedGeneratingAtMs || timedStep.completedAtMs || 0,
   } : null;
 
+  const stepError = (text, step) => {
+    const error = classifyRequestError(text);
+    if (error.kind !== 'none') error.requestIndex = step.idx;
+    return error;
+  };
   const requestOnly = () => {
     const tailUserIdx = steps.findLastIndex(step => step.stepType === 14 && step.status !== 11);
     const tailScope = tailUserIdx >= 0 ? steps.slice(tailUserIdx) : steps;
@@ -325,7 +330,7 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
       turnSpeed: timedSpeed,
       turnQueue: null,
       turnMetrics: null,
-      requestError: classifyRequestError(raw.lastStepError),
+      requestError: stepError(raw.lastStepError, steps.at(-1)),
     };
   };
   // A verified tail can expose the latest request, but not the full turn or context breakdown.
@@ -391,7 +396,7 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
     if (!step.hasUsage && !retries.length) continue;
 
     const lastRetryErr = retries.at(-1);
-    const requestError = classifyRequestError(lastRetryErr);
+    const requestError = stepError(lastRetryErr, step);
     const prevIdx = i > 0 ? steps[i - 1].idx : Math.max(0, step.idx - 1);
     const splitMatches = totalOut === thinkTokens + outTokens;
     const hasAttemptUsage = step.hasUsage && (retries.length <= 1 || !lastRetryErr);
@@ -437,7 +442,7 @@ export function readCloudConversationSnapshot(raw, includeTurnMetrics = true) {
   }
 
   if (latestRequestError.kind === 'none' && raw.lastStepError) {
-    latestRequestError = classifyRequestError(raw.lastStepError);
+    latestRequestError = stepError(raw.lastStepError, steps.at(-1));
   }
   // Recognized cloud conversations still suppress an empty speed chip while the host is working.
   if (!parsedRequests.length && latestRequestError.kind === 'none') return requestOnly();

@@ -178,8 +178,10 @@ export function parseGenRow(idx, data, includeTurnMetrics = true) {
 }
 
 function visibleLocalRequestError(request, steps) {
-  const error = request?.requestError ?? classifyRequestError();
-  if (error.kind === 'none' || !request.stepIndices.length) return error;
+  if (!request || request.requestError.kind === 'none') return request?.requestError ?? classifyRequestError();
+  // A retry can fail between samples without an intervening success being observed.
+  const error = { ...request.requestError, requestIndex: request.turn };
+  if (!request.stepIndices.length) return error;
   // Steps can show the next response streaming before its gen_metadata row is saved.
   const lastOutputIndex = request.stepIndices.reduce((last, idx) => Math.max(last, idx), -1);
   const lastOutput = steps.find(step => step.idx === lastOutputIndex);

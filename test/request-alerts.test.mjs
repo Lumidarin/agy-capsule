@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { classifyRequestError } from '../agy-capsule/sidecars/agy_capsule/errors.mjs';
 import { summarizeTurnQueue } from '../agy-capsule/sidecars/agy_capsule/metrics.mjs';
 import { createPresentation } from '../agy-capsule/sidecars/agy_capsule/ui.mjs';
-import { buildRuntimeBundle } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
+import { buildRuntimeBundle, toView } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
 import { parseGenRow, readConversationSnapshot } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -349,10 +349,8 @@ function alertDomFixture() {
   return { root, group, pill, dismissButtons };
 }
 
-test('dismissing footer alerts hides only the matching conversation/alert and re-arms on recovery or next turn', t => {
+test('dismissing footer alerts hides only the matching conversation/alert and re-arms on recovery or next turn', () => {
   const ui = createPresentation();
-  t.after(() => { delete globalThis.__agyDismissedAlerts; });
-  delete globalThis.__agyDismissedAlerts;
 
   const { root, group, dismissButtons } = alertDomFixture();
   const prefs = { showRequestErrors: true, showQueueWarnings: true, queueWarnSec: 30 };
@@ -371,7 +369,7 @@ test('dismissing footer alerts hides only the matching conversation/alert and re
   assert.equal(dismissButtons[1].title, '关闭提示');
 
   // Dismissing hides the error across subsequent polls for conv-a, while keeping isAlertDismissed consistent.
-  ui.dismissAlert(first.convKey, first.alertKey);
+  ui.dismissAlert(errDataA, first.mode);
   assert.equal(ui.isAlertDismissed(errDataA, 'error'), true);
   const afterDismiss = ui.renderAlerts(root, errDataA, prefs, ui.dictionaries['zh-CN'], 2000, false);
   assert.equal(afterDismiss.visible, false);
@@ -404,7 +402,7 @@ test('dismissing footer alerts hides only the matching conversation/alert and re
   assert.equal(q1.mode, 'queue');
   assert.equal(dismissButtons[0].getAttribute('aria-label'), '關閉提示');
 
-  ui.dismissAlert(q1.convKey, q1.alertKey);
+  ui.dismissAlert(queueTurn10, q1.mode);
   const q2 = ui.renderAlerts(root, {
     ...queueTurn10,
     turnQueue: { userStepIndex: 10, waits: [35, 42], waitingSinceMs: null, hasPendingPlanner: false, turnTerminal: true },
@@ -434,4 +432,36 @@ test('runtime bundle ships inline and popover alert dismiss controls at deck v16
   assert.match(bundle.code, /class="dk-alert-dismiss" data-alert-dismiss/);
   assert.match(bundle.code, /class="dk-error-dismiss" data-alert-dismiss/);
   assert.match(bundle.code, /presentation\.dismissAlert\(/);
+});
+
+test('recovery while request alerts are off re-arms the same error, but a footer preview does not', () => {
+  const ui = createPresentation();
+  const { root } = alertDomFixture();
+  const data = { conversationId: 'a', turnSpeed: { userStepIndex: 0 }, requestError: classifyRequestError('ECONNRESET') };
+  const render = (sample, prefs = {}) => ui.renderAlerts(root, toView({ ...sample, prefs }), prefs, ui.dictionaries.en);
+  const initial = render(data);
+  ui.dismissAlert(data, initial.mode);
+  render(data, { showRequestErrors: false });
+  assert.equal(render(data).visible, false, 'a setting change alone is not recovery');
+  render({ ...data, requestError: classifyRequestError() }, { showRequestErrors: false });
+  assert.equal(render(data).visible, true, 'same failure after recovery must be visible');
+  ui.dismissAlert(data, initial.mode);
+  render({ conversationId: 'a' });
+  assert.equal(render(data).visible, false, 'switching back can show a preview before the first sample');
+  assert.equal(ui.alertView(data).visible, true, 'the sidebar still reports the error');
+});
+
+test('two failed requests in one turn remain distinguishable between polls', t => {
+  const f = waitFixture(t);
+  const ui = createPresentation();
+  const { root } = alertDomFixture();
+  f.step(10, 14, 3, 100);
+  f.request(1, { input: 10, error: '503 Service Unavailable' });
+  const render = () => ui.renderAlerts(root, { ...f.snapshot(), conversationId: 'retry' }, {}, ui.dictionaries.en);
+  const first = render();
+  assert.equal(first.visible, true);
+  ui.dismissAlert({ ...f.snapshot(), conversationId: 'retry' }, first.mode);
+  assert.equal(render().visible, false);
+  f.request(2, { input: 10, error: '503 Service Unavailable' });
+  assert.equal(render().visible, true, 'a new request can fail before the next poll sees a recovery');
 });

@@ -559,7 +559,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-val,
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-svg,
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-alert-dismiss { color: light-dark(#d97706, #d4940a); }
-        #deck-metrics-strip [data-el="grpError"] .dk-alert-dismiss {
+        #deck-metrics-strip .dk-alert-dismiss {
           all: unset;
           display: inline-grid;
           place-items: center;
@@ -596,6 +596,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip .dk-error-dismiss:hover,
         #deck-metrics-strip .dk-error-dismiss:focus-visible { background: var(--secondary, rgba(128, 128, 128, 0.14)); color: var(--foreground, #ddd); }
         #deck-metrics-strip .dk-error-dismiss svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; fill: none; display: block; }
+        #deck-metrics-strip [data-alert-dismiss]:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
         #deck-metrics-strip .dk-error-diagnostic { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border, #444); white-space: pre-wrap; }
         #deck-metrics-strip .dk-error-diagnostic:empty { display: none; }
         #deck-metrics-strip.dk-hide-error-label [data-el="grpError"] .dk-val,
@@ -1597,33 +1598,18 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         gitPop._feedback = setTimeout(() => { status.textContent = ''; }, 1500);
       });
     }
-    const grpErrorInit = root.querySelector('[data-el="grpError"]');
-    if (grpErrorInit) {
-      for (const btn of grpErrorInit.querySelectorAll('[data-alert-dismiss]')) {
-        btn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          event.preventDefault();
-          presentation.dismissAlert(grpErrorInit.dataset.alertConv || 'default', grpErrorInit.dataset.alertKey || '');
-          if (root._motionPrev) root._motionPrev.error = { visible: false, text: '', width: 0 };
-          grpErrorInit.hidden = true;
-          grpErrorInit.dataset.alertMode = 'none';
-          const pop = grpErrorInit.querySelector('.dk-pop');
-          if (pop?.matches?.(':popover-open')) pop.hidePopover?.();
-          closePinned(true);
-          if (childAnchor) {
-            const grpCtxEl = root.querySelector('[data-el="grpCtx"]');
-            const pillSpeedEl = root.querySelector('[data-el="pillSpeed"]');
-            const grpQuotaEl = root.querySelector('[data-el="grpQuota"]');
-            const grpUsageEl = root.querySelector('[data-el="grpUsage"]');
-            const childModelEl = root.querySelector('[data-el="childModel"]');
-            host.hidden = !root._modelPicker && grpCtxEl.hidden && pillSpeedEl.hidden && childModelEl.hidden
-              && grpQuotaEl.hidden && (!grpUsageEl || grpUsageEl.hidden);
-            host.style.display = host.hidden ? 'none' : sideFooter ? 'contents' : 'block';
-          }
-          root._scheduleLayout?.();
-          try { root._onAlertDismiss?.(); } catch {}
-        });
-      }
+    for (const btn of root.querySelectorAll('[data-alert-dismiss]')) {
+      btn.addEventListener('click', event => {
+        event.stopPropagation();
+        event.preventDefault();
+        const group = btn.closest('.dk-grp');
+        if (root._pinnedGroup === group) closePinned(true);
+        else {
+          group.dataset.dismissed = 'true';
+          group.querySelector('.dk-pill').setAttribute('aria-expanded', 'false');
+        }
+        root._onAlertDismiss();
+      });
     }
     root._updateUi = { copyState: '', copyKind: '', copiedInstallKey: '', copyRequest: 0, latestData: null, latestLabels: null };
     const grpUpdateInit = root.querySelector('[data-el="grpUpdate"]');
@@ -2065,9 +2051,15 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   }
   root.toggleAttribute('data-context-estimated', d.contextEstimated);
   presentation.renderContextTooltips(root, d.contextData, labels);
-  root._onAlertDismiss = mainOptions?.onAlertDismiss || null;
   const now = Date.now();
   const alerts = presentation.renderAlerts(root, { ...d.contextData, conversationId: d.conversationId, turnSpeed: d.turnSpeed, requestError: d.requestError, turnQueue: d.turnQueue }, d.prefs, labels, now, cancelBtnVisible || !!d.turnQueue?.hasPendingPlanner);
+  root._onAlertDismiss = () => {
+    if (!alerts.visible) return;
+    presentation.dismissAlert(d, alerts.mode);
+    // Refit the whole strip (including empty child/IDE rows) and refresh the pet immediately.
+    if (mainOptions?.onAlertDismiss) mainOptions.onAlertDismiss();
+    else pageMount(d, childAnchor, mainOptions);
+  };
   const showQuotaCapsule = d.prefs?.showQuotaCapsule !== false;
   root.querySelector('[data-el="grpQuota"]').hidden = !showQuotaCapsule || (!!childAnchor && !sideFooter) || d.cloudPaygo || d.hideQuota;
   const grpUsage = root.querySelector('[data-el="grpUsage"]');
@@ -2665,7 +2657,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   };
   root._adjustLayout = () => {
     if (childAnchor) {
-      root.classList.remove('dk-hide-all', 'dk-hide-speed', 'dk-hide-cache-hit', 'dk-side-model-only');
+      root.classList.remove('dk-hide-all', 'dk-hide-speed', 'dk-hide-cache-hit', 'dk-hide-error-label', 'dk-side-model-only');
       root._modelPicker?.setBubble(true);
       const model = root.querySelector('[data-el="childModel"]');
       // Allow a readable ellipsis, but don't show a sliver of the model or
@@ -2687,6 +2679,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       if (!host.hidden && overflows() && showPillSpeed && (!childContext.hidden || !model.hidden || alerts.visible)) {
         root.classList.add('dk-hide-speed');
       }
+      if (!host.hidden && alerts.visible && overflows()) root.classList.add('dk-hide-error-label');
       if (!host.hidden && overflows() && root._modelPicker) {
         // Side panels are commonly ~350px: keep the interactive model control
         // and sacrifice optional telemetry before reverting to native.
@@ -2784,7 +2777,15 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
 
   // The child value must clear immediately rather than animate old execution text out.
   if (!childAnchor) motion('speed', pillSpeed, text => { speedValue.textContent = text.trim(); });
-  motion('error', root.querySelector('[data-el="grpError"]'));
+  const errorGroup = root.querySelector('[data-el="grpError"]');
+  // Don't animate a dismissed alert or carry the previous chat's exit animation into this one.
+  if (alerts.dismissed || errorGroup._conversationId !== d.conversationId) {
+    errorGroup._leaving?.cancel();
+    errorGroup._leaving = null;
+    if (root._motionPrev) delete root._motionPrev.error;
+  }
+  errorGroup._conversationId = d.conversationId;
+  motion('error', errorGroup);
 
   // Update Quota Popover HTML
   const quotaPop = root.querySelector('[data-el="quotaPop"]');
@@ -2892,7 +2893,7 @@ function toView(d) {
     turnSpeed: d.turnSpeed || null,
     turnQueue: d.turnQueue || null,
     turnMetrics: d.turnMetrics || null,
-    requestError: d.requestError || { kind: 'none' },
+    requestError: d.requestError,
     cloudPaygo: d.cloudPaygo === true,
     hideQuota: d.hideQuota === true,
     cache: { contextTokens: d.contextTokens, cachedIn: d.cachedIn, lastStepEpochMs: d.lastStepEpochMs || 0 },
@@ -3077,8 +3078,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
   const launchPanel = createLaunchPanelRuntime(LAUNCH_PANEL_CSS, findMainFooters);
   const bgWallpaper = createBgWallpaperRuntime(BG_WALLPAPER_CSS);
   const inputPet = createInputPetRuntime(INPUT_PET_CSS, PET_SPRITE_SVG);
-  let lastPrimaryEntry = null;
-  const syncInputPetOnAlertDismiss = () => { try { if (lastPrimaryEntry) inputPet.sync(lastPrimaryEntry); } catch {} };
+  const onAlertDismiss = () => sync(true);
   const children = new Map();
   const childHosts = new Map();
   const removeMain = (footer, entry) => {
@@ -3205,7 +3205,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
       const box = entry.footer.parentElement?.parentElement;
       if (box && entry.data?.subagent) {
         snapshots.set(box, null);
-        boxData.set(box, entry.data);
+        boxData.set(box, { ...entry.data, conversationId: entry.conversationId || entry.data.conversationId });
       }
     }
     for (const [anchor, entry] of childHosts) {
@@ -3246,7 +3246,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
         pageMount(toView({ ...(data.useComposerQuota ? { ...data, quotaGroups: sample?.groups ?? [],
           quotaStaleAt: sample?.stale && sample.at > 0 ? sample.at : null, quotaPaused: paused,
           hideQuota: !paused && !sample?.groups.length } : data), conversationId: entry.conversationId || data.conversationId || '', usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData, updateState: updateCapsuleState.state }),
-          null, { footer: entry.footer, primary: entry.primary, vscodeSidebar, onAlertDismiss: syncInputPetOnAlertDismiss });
+          null, { footer: entry.footer, primary: entry.primary, vscodeSidebar, onAlertDismiss });
         window.__agyCapsuleCleanup = cleanupAllMain;
       }
     }
@@ -3257,7 +3257,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
         if (entry) removeChild(anchor, entry);
         continue;
       }
-      pageMount(toView({ ...next, conversationId: id || next.conversationId || '', usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData }), anchor);
+      pageMount(toView({ ...next, conversationId: id || next.conversationId || '', usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData }), anchor, { onAlertDismiss });
       if (!entry) {
         const host = anchor.querySelector(anchor.matches('[data-testid="side-question-tab-composer"]') ? '[data-agy-capsule-subagent]' : ':scope > [data-agy-capsule-subagent]');
         if (!host) continue;
@@ -3274,7 +3274,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
     if (render) { try { timeline.sync(); } catch {} }
     if (render) { try { launchPanel.sync(detected); } catch {} }
     if (render) { try { bgWallpaper.sync(); } catch {} }
-    if (render) { lastPrimaryEntry = primaryEntry; try { inputPet.sync(primaryEntry); } catch {} }
+    if (render) { try { inputPet.sync(primaryEntry); } catch {} }
     return { primaryEntry, panes: [...mainHosts.values()], ids, sideIds, hasKnownChildAnchor: [...anchors.keys()].some(el => el.matches('[data-testid="subagent-tab-composer"], [data-testid="side-question-tab-composer"]')) };
   };
   const readPaneMeta = (entry, includeGit = false) => {

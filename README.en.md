@@ -92,7 +92,7 @@ Shows the remaining 5-hour and weekly quotas and their reset countdowns for the 
 
 ## Error & first-token wait alerts
 
-Shared on the third footer capsule (request failures take priority when both are active):
+Both alerts share the third footer capsule. Request failures take priority. Click `×` to dismiss the current alert. In a narrow footer, click the icon and use the `×` in the upper-right corner of the details panel. The sidebar keeps showing the alert. New failures and slow waits on the next turn still appear.
 
 ☑ **Request failure alert**: Appears in red only when a request fails; hover or click it to see the raw error and an explanation. Request timeouts and connection failures are shown separately; a timeout does not mean the turn stopped. Other reasons include quota exhaustion, rate limiting (429), authentication errors, service busy and unknown errors.
 

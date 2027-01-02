@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { classifyRequestError } from '../agy-capsule/sidecars/agy_capsule/errors.mjs';
 import { summarizeTurnQueue } from '../agy-capsule/sidecars/agy_capsule/metrics.mjs';
 import { createPresentation } from '../agy-capsule/sidecars/agy_capsule/ui.mjs';
+import { buildRuntimeBundle } from '../agy-capsule/sidecars/agy_capsule/deck_injector.mjs';
 import { parseGenRow, readConversationSnapshot } from '../agy-capsule/sidecars/agy_capsule/server.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -316,4 +317,121 @@ test('a TTFT linked to the current pending planner stops the clock even without 
   assert.equal(f.alert(140).visible, false);
   assert.deepEqual(f.snapshot().turnQueue.waits, [2], 'only the TTFT linked to a current planner is usable');
   assert.equal(f.snapshot().turnQueue.hasPendingPlanner, false);
+});
+
+function alertDomFixture() {
+  const attrs = new Map();
+  const dismissButtons = [0, 1].map(() => {
+    const a = new Map();
+    return {
+      title: '',
+      setAttribute: (k, v) => a.set(k, v),
+      getAttribute: k => a.get(k),
+    };
+  });
+  const pill = {
+    title: '',
+    setAttribute: (k, v) => attrs.set(k, v),
+    getAttribute: k => attrs.get(k),
+    removeAttribute: k => { if (k === 'title') pill.title = ''; attrs.delete(k); },
+  };
+  const group = {
+    hidden: true,
+    dataset: {},
+    querySelector: sel => (sel === '.dk-pill' ? pill : null),
+    querySelectorAll: sel => (sel === '[data-alert-dismiss]' ? dismissButtons : []),
+  };
+  const root = {
+    dataset: {},
+    querySelector: sel => (sel === '[data-el="grpError"]' ? group : null),
+    querySelectorAll: () => [],
+  };
+  return { root, group, pill, dismissButtons };
+}
+
+test('dismissing footer alerts hides only the matching conversation/alert and re-arms on recovery or next turn', t => {
+  const ui = createPresentation();
+  t.after(() => { delete globalThis.__agyDismissedAlerts; });
+  delete globalThis.__agyDismissedAlerts;
+
+  const { root, group, dismissButtons } = alertDomFixture();
+  const prefs = { showRequestErrors: true, showQueueWarnings: true, queueWarnSec: 30 };
+  const errDataA = {
+    conversationId: 'conv-a',
+    turnSpeed: { userStepIndex: 10 },
+    requestError: classifyRequestError('503 Service Unavailable'),
+  };
+
+  // Initial render shows the red error and localizes both dismiss buttons.
+  const first = ui.renderAlerts(root, errDataA, prefs, ui.dictionaries['zh-CN'], 1000, false);
+  assert.equal(first.visible, true);
+  assert.equal(first.mode, 'error');
+  assert.equal(group.hidden, false);
+  assert.equal(dismissButtons[0].getAttribute('aria-label'), '关闭提示');
+  assert.equal(dismissButtons[1].title, '关闭提示');
+
+  // Dismissing hides the error across subsequent polls for conv-a, while keeping isAlertDismissed consistent.
+  ui.dismissAlert(first.convKey, first.alertKey);
+  assert.equal(ui.isAlertDismissed(errDataA, 'error'), true);
+  const afterDismiss = ui.renderAlerts(root, errDataA, prefs, ui.dictionaries['zh-CN'], 2000, false);
+  assert.equal(afterDismiss.visible, false);
+  assert.equal(afterDismiss.dismissed, true);
+  assert.equal(group.hidden, true);
+  assert.equal(group.dataset.alertMode, 'none');
+
+  // Split-pane / subagent isolation: conv-b with the exact same error is unaffected.
+  const errDataB = { ...errDataA, conversationId: 'conv-b' };
+  assert.equal(ui.isAlertDismissed(errDataB, 'error'), false);
+  const otherConv = ui.renderAlerts(root, errDataB, prefs, ui.dictionaries.en, 2000, false);
+  assert.equal(otherConv.visible, true);
+  assert.equal(dismissButtons[0].getAttribute('aria-label'), 'Dismiss alert');
+
+  // Recovery (requestError cleared) prunes the dismissed error key so a fresh identical failure on the same turn shows again.
+  ui.renderAlerts(root, { conversationId: 'conv-a', turnSpeed: { userStepIndex: 10 }, requestError: { kind: 'none' } }, prefs, ui.dictionaries['zh-CN'], 3000, true);
+  assert.equal(ui.isAlertDismissed(errDataA, 'error'), false);
+  const reFailed = ui.renderAlerts(root, errDataA, prefs, ui.dictionaries['zh-CN'], 4000, false);
+  assert.equal(reFailed.visible, true);
+  assert.equal(reFailed.dismissed, false);
+
+  // Queue alert dismissal persists across live/completed updates within the same turn, does not block a later error, and resets on the next turn.
+  const queueTurn10 = {
+    conversationId: 'conv-a',
+    turnSpeed: { userStepIndex: 10 },
+    turnQueue: { userStepIndex: 10, waits: [35], waitingSinceMs: null, hasPendingPlanner: false, turnTerminal: true },
+  };
+  const q1 = ui.renderAlerts(root, queueTurn10, prefs, ui.dictionaries['zh-TW'], 5000, false);
+  assert.equal(q1.visible, true);
+  assert.equal(q1.mode, 'queue');
+  assert.equal(dismissButtons[0].getAttribute('aria-label'), '關閉提示');
+
+  ui.dismissAlert(q1.convKey, q1.alertKey);
+  const q2 = ui.renderAlerts(root, {
+    ...queueTurn10,
+    turnQueue: { userStepIndex: 10, waits: [35, 42], waitingSinceMs: null, hasPendingPlanner: false, turnTerminal: true },
+  }, prefs, ui.dictionaries['zh-TW'], 6000, false);
+  assert.equal(q2.visible, false);
+  assert.equal(q2.dismissed, true);
+
+  // A red request error on the same turn still displays even after dismissing the yellow wait alert.
+  const errAfterQueueDismiss = ui.renderAlerts(root, { ...queueTurn10, requestError: classifyRequestError('429 Too Many Requests') }, prefs, ui.dictionaries['zh-TW'], 7000, false);
+  assert.equal(errAfterQueueDismiss.visible, true);
+  assert.equal(errAfterQueueDismiss.mode, 'error');
+
+  // Next turn (userStepIndex advances to 20) re-enables queue alerts automatically.
+  const queueTurn20 = {
+    conversationId: 'conv-a',
+    turnSpeed: { userStepIndex: 20 },
+    turnQueue: { userStepIndex: 20, waits: [38], waitingSinceMs: null, hasPendingPlanner: false, turnTerminal: true },
+  };
+  const qNext = ui.renderAlerts(root, queueTurn20, prefs, ui.dictionaries['zh-TW'], 8000, false);
+  assert.equal(qNext.visible, true);
+  assert.equal(qNext.mode, 'queue');
+});
+
+test('runtime bundle ships inline and popover alert dismiss controls at deck v160', () => {
+  const bundle = buildRuntimeBundle();
+  assert.match(bundle.code, /data-deck-ver', '160'/);
+  assert.match(bundle.code, /class="dk-alert-dismiss" data-alert-dismiss/);
+  assert.match(bundle.code, /class="dk-error-dismiss" data-alert-dismiss/);
+  assert.match(bundle.code, /presentation\.dismissAlert\(/);
 });

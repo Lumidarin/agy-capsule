@@ -86,7 +86,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       queueDiagnostic: 'Slow waits this turn: {list} (threshold {sec}s)',
       highContextTip: 'Context usage is high. Consider compacting or starting a new chat.',
       overflowContextTip: 'Latest request exceeded the model context limit.',
-      requestFailure: 'Request failure', retryAfter: 'Server-reported retry wait:',
+      requestFailure: 'Request failure', retryAfter: 'Server-reported retry wait:', alertDismiss: 'Dismiss alert',
       error_quota_exhausted: 'Quota exhausted', error_rate_limited: 'Rate limited', error_request_timeout: 'Request timed out', error_network_error: 'Disconnected', error_auth_error: 'Authentication error', error_service_unavailable: 'Service busy', error_unknown: 'Unknown reason',
       detail_quota_exhausted: 'The request reported quota exhaustion. Switch to an available model or wait for its quota reset.',
       detail_rate_limited: 'The request was rate limited. Wait and retry.',
@@ -276,7 +276,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       queueDiagnostic: '本轮达阈等待：{list}（阈值 {sec}s）',
       highContextTip: '上下文占用较高，建议压缩或开启新对话。',
       overflowContextTip: '最近一次请求已超出上下文上限。',
-      requestFailure: '请求失败', retryAfter: '服务端报告的重试等待：',
+      requestFailure: '请求失败', retryAfter: '服务端报告的重试等待：', alertDismiss: '关闭提示',
       error_quota_exhausted: '额度耗尽', error_rate_limited: '429 限流', error_request_timeout: '请求超时', error_network_error: '断连', error_auth_error: '验证异常', error_service_unavailable: '服务繁忙', error_unknown: '未知原因',
       detail_quota_exhausted: '请求报告额度耗尽。可切换其他可用模型，或等待额度重置。',
       detail_rate_limited: '本次模型请求受到频率限制，请稍后重试。',
@@ -466,7 +466,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       queueDiagnostic: '本輪達閾等待：{list}（閾值 {sec}s）',
       highContextTip: '上下文佔用較高，建議壓縮或開啟新對話。',
       overflowContextTip: '最近一次請求已超出上下文上限。',
-      requestFailure: '請求失敗', retryAfter: '服務端回報的重試等待：',
+      requestFailure: '請求失敗', retryAfter: '服務端回報的重試等待：', alertDismiss: '關閉提示',
       error_quota_exhausted: '額度耗盡', error_rate_limited: '429 限流', error_request_timeout: '請求逾時', error_network_error: '斷連', error_auth_error: '驗證異常', error_service_unavailable: '服務繁忙', error_unknown: '未知原因',
       detail_quota_exhausted: '請求回報額度耗盡。可切換其他可用模型，或等待額度重設。',
       detail_rate_limited: '本次模型請求受到頻率限制，請稍後重試。',
@@ -911,6 +911,36 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     }
     return { contextTone, contextTip, mode: 'none', visible: false, label: '', heading: '', detail: '', diagnostic: '', queueCount: 0, liveWaitSec: 0 };
   }
+  function alertConvKey(data = {}) {
+    return String(data?.conversationId || (typeof location !== 'undefined' ? location.pathname : '') || 'default');
+  }
+  function alertDismissKey(data = {}, mode = '') {
+    const stepKey = data?.turnSpeed?.userStepIndex ?? data?.turnQueue?.userStepIndex ?? data?.turnSpeed?.executionId ?? '';
+    if (mode === 'error') {
+      return `error|${stepKey}|${data?.requestError?.kind || ''}|${(data?.requestError?.diagnostic || '').slice(0, 120)}`;
+    }
+    if (mode === 'queue') {
+      return `queue|${stepKey !== '' ? stepKey : (data?.turnQueue?.waitingSinceMs || '')}`;
+    }
+    return '';
+  }
+  function dismissAlert(convKey, alertKey) {
+    if (!alertKey) return;
+    const key = String(convKey || 'default');
+    const store = globalThis.__agyDismissedAlerts || (globalThis.__agyDismissedAlerts = new Map());
+    let set = store.get(key);
+    if (!set) {
+      set = new Set();
+      store.set(key, set);
+      if (store.size > 40) store.delete(store.keys().next().value);
+    }
+    set.add(alertKey);
+  }
+  function isAlertDismissed(data = {}, mode = '') {
+    const alertKey = alertDismissKey(data, mode);
+    if (!alertKey) return false;
+    return Boolean(globalThis.__agyDismissedAlerts?.get?.(alertConvKey(data))?.has(alertKey));
+  }
   function renderAlerts(root, data, prefs, t, nowMs = Date.now(), running = false) {
     const view = alertView(data, prefs, t, nowMs, running);
     root.dataset.contextTone = view.contextTone;
@@ -918,18 +948,39 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     for (const node of root.querySelectorAll('[data-request-error]')) {
       node.textContent = view[node.dataset.requestError];
     }
-    const capsuleVisible = view.visible && prefs.showAlertCapsule !== false;
+    const convKey = alertConvKey(data);
+    const alertKey = alertDismissKey(data, view.mode);
+    const store = globalThis.__agyDismissedAlerts;
+    const dismissedSet = store?.get?.(convKey);
+    if (dismissedSet) {
+      if (prefs.showRequestErrors !== false && (!data?.requestError?.kind || data.requestError.kind === 'none')) {
+        for (const k of [...dismissedSet]) if (k.startsWith('error|')) dismissedSet.delete(k);
+      }
+      if (view.mode === 'queue' && alertKey) {
+        for (const k of [...dismissedSet]) if (k.startsWith('queue|') && k !== alertKey) dismissedSet.delete(k);
+      }
+      if (dismissedSet.size === 0) store.delete(convKey);
+    }
+    const dismissed = Boolean(view.visible && alertKey && dismissedSet?.has(alertKey));
+    const capsuleVisible = view.visible && !dismissed && prefs.showAlertCapsule !== false;
     const group = root.querySelector('[data-el="grpError"]');
     if (group) {
       group.hidden = !capsuleVisible;
       group.dataset.alertMode = capsuleVisible ? view.mode : 'none';
+      group.dataset.alertConv = convKey;
+      group.dataset.alertKey = alertKey;
       const prefix = view.mode === 'queue' ? t.queueHeading : t.requestFailure;
       const pill = group.querySelector('.dk-pill');
       pill.setAttribute('aria-label', `${prefix}: ${view.label}`);
       if (view.mode === 'queue') pill.removeAttribute('title');
       else pill.title = [view.heading || view.label, view.detail, view.diagnostic].filter(Boolean).join('\n');
+      const dismissLabel = t.alertDismiss || 'Dismiss alert';
+      for (const btn of (group.querySelectorAll?.('[data-alert-dismiss]') || [])) {
+        btn.setAttribute('aria-label', dismissLabel);
+        btn.title = dismissLabel;
+      }
     }
-    return group ? { ...view, visible: capsuleVisible } : view;
+    return group ? { ...view, visible: capsuleVisible, dismissed, alertKey, convKey } : { ...view, dismissed, alertKey, convKey };
   }
   function generationText(g = {}, t = dictionaries.en) {
     const seconds = n => n !== null && n !== undefined && Number.isFinite(n) ? n.toFixed(1) + 's' : '—';
@@ -1175,7 +1226,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 118, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
+  return { version: 119, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, alertConvKey, alertDismissKey, dismissAlert, isAlertDismissed, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
 }
 
-export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 118) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;
+export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 119) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

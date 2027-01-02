@@ -86,7 +86,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       queueDiagnostic: 'Slow waits this turn: {list} (threshold {sec}s)',
       highContextTip: 'Context usage is high. Consider compacting or starting a new chat.',
       overflowContextTip: 'Latest request exceeded the model context limit.',
-      requestFailure: 'Request failure', retryAfter: 'Server-reported retry wait:',
+      requestFailure: 'Request failure', retryAfter: 'Server-reported retry wait:', alertDismiss: 'Dismiss alert',
       error_quota_exhausted: 'Quota exhausted', error_rate_limited: 'Rate limited', error_request_timeout: 'Request timed out', error_network_error: 'Disconnected', error_auth_error: 'Authentication error', error_service_unavailable: 'Service busy', error_unknown: 'Unknown reason',
       detail_quota_exhausted: 'The request reported quota exhaustion. Switch to an available model or wait for its quota reset.',
       detail_rate_limited: 'The request was rate limited. Wait and retry.',
@@ -276,7 +276,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       queueDiagnostic: '本轮达阈等待：{list}（阈值 {sec}s）',
       highContextTip: '上下文占用较高，建议压缩或开启新对话。',
       overflowContextTip: '最近一次请求已超出上下文上限。',
-      requestFailure: '请求失败', retryAfter: '服务端报告的重试等待：',
+      requestFailure: '请求失败', retryAfter: '服务端报告的重试等待：', alertDismiss: '关闭提示',
       error_quota_exhausted: '额度耗尽', error_rate_limited: '429 限流', error_request_timeout: '请求超时', error_network_error: '断连', error_auth_error: '验证异常', error_service_unavailable: '服务繁忙', error_unknown: '未知原因',
       detail_quota_exhausted: '请求报告额度耗尽。可切换其他可用模型，或等待额度重置。',
       detail_rate_limited: '本次模型请求受到频率限制，请稍后重试。',
@@ -466,7 +466,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
       queueDiagnostic: '本輪達閾等待：{list}（閾值 {sec}s）',
       highContextTip: '上下文佔用較高，建議壓縮或開啟新對話。',
       overflowContextTip: '最近一次請求已超出上下文上限。',
-      requestFailure: '請求失敗', retryAfter: '服務端回報的重試等待：',
+      requestFailure: '請求失敗', retryAfter: '服務端回報的重試等待：', alertDismiss: '關閉提示',
       error_quota_exhausted: '額度耗盡', error_rate_limited: '429 限流', error_request_timeout: '請求逾時', error_network_error: '斷連', error_auth_error: '驗證異常', error_service_unavailable: '服務繁忙', error_unknown: '未知原因',
       detail_quota_exhausted: '請求回報額度耗盡。可切換其他可用模型，或等待額度重設。',
       detail_rate_limited: '本次模型請求受到頻率限制，請稍後重試。',
@@ -911,25 +911,68 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     }
     return { contextTone, contextTip, mode: 'none', visible: false, label: '', heading: '', detail: '', diagnostic: '', queueCount: 0, liveWaitSec: 0 };
   }
+  // Keep only the last dismissed error and wait per conversation in this renderer.
+  const dismissedAlerts = new Map();
+  function alertConversation(data) {
+    return data.conversationId || globalThis.location?.pathname || 'default';
+  }
+  function alertDismissKey(data, mode) {
+    const turn = data.turnSpeed?.executionId || (data.turnSpeed?.userStepIndex ?? data.turnQueue?.userStepIndex);
+    if (mode === 'queue') return turn ?? data.turnQueue?.waitingSinceMs ?? '';
+    const error = data.requestError;
+    if (mode === 'error' && error?.kind && error.kind !== 'none') {
+      return JSON.stringify([turn, error.requestIndex, error.kind, error.diagnostic, error.retryAfterSec]);
+    }
+    return null;
+  }
+  function dismissAlert(data, mode) {
+    const key = alertDismissKey(data, mode);
+    if (key === null) return;
+    const id = alertConversation(data);
+    const record = dismissedAlerts.get(id) || {};
+    record[mode] = key;
+    dismissedAlerts.delete(id);
+    dismissedAlerts.set(id, record);
+    if (dismissedAlerts.size > 40) dismissedAlerts.delete(dismissedAlerts.keys().next().value);
+  }
+  function isAlertDismissed(data, mode) {
+    const key = dismissedAlerts.get(alertConversation(data))?.[mode];
+    return key !== undefined && key === alertDismissKey(data, mode);
+  }
   function renderAlerts(root, data, prefs, t, nowMs = Date.now(), running = false) {
-    const view = alertView(data, prefs, t, nowMs, running);
+    const group = root.querySelector('[data-el="grpError"]');
+    const id = group && alertConversation(data);
+    const record = dismissedAlerts.get(id);
+    const errorDismissed = !!record?.error && record.error === alertDismissKey(data, 'error');
+    // A real recovery re-arms errors even if the setting is off. Navigation
+    // previews have no request sample yet and must leave the dismissal intact.
+    if (record?.error && data.requestError?.kind && !errorDismissed) {
+      delete record.error;
+      if (record.queue === undefined) dismissedAlerts.delete(id);
+    }
+    // A dismissed error no longer takes priority over an independent slow wait.
+    const view = alertView(data, errorDismissed ? { ...prefs, showRequestErrors: false } : prefs, t, nowMs, running);
     root.dataset.contextTone = view.contextTone;
     if (view.contextTip) for (const node of root.querySelectorAll('[data-context-tip="overview"]')) node.title += '\n' + view.contextTip;
     for (const node of root.querySelectorAll('[data-request-error]')) {
       node.textContent = view[node.dataset.requestError];
     }
-    const capsuleVisible = view.visible && prefs.showAlertCapsule !== false;
-    const group = root.querySelector('[data-el="grpError"]');
-    if (group) {
-      group.hidden = !capsuleVisible;
-      group.dataset.alertMode = capsuleVisible ? view.mode : 'none';
-      const prefix = view.mode === 'queue' ? t.queueHeading : t.requestFailure;
-      const pill = group.querySelector('.dk-pill');
-      pill.setAttribute('aria-label', `${prefix}: ${view.label}`);
-      if (view.mode === 'queue') pill.removeAttribute('title');
-      else pill.title = [view.heading || view.label, view.detail, view.diagnostic].filter(Boolean).join('\n');
+    if (!group) return view;
+    const dismissed = view.mode === 'queue' ? isAlertDismissed(data, 'queue') : errorDismissed;
+    const capsuleVisible = view.visible && !dismissed && prefs.showAlertCapsule !== false;
+    group.hidden = !capsuleVisible;
+    group.dataset.alertMode = capsuleVisible ? view.mode : 'none';
+    const prefix = view.mode === 'queue' ? t.queueHeading : t.requestFailure;
+    const pill = group.querySelector('.dk-pill');
+    pill.setAttribute('aria-label', `${prefix}: ${view.label}`);
+    if (view.mode === 'queue') pill.removeAttribute('title');
+    else pill.title = [view.heading || view.label, view.detail, view.diagnostic].filter(Boolean).join('\n');
+    const dismissLabel = t.alertDismiss || 'Dismiss alert';
+    for (const btn of (group.querySelectorAll?.('[data-alert-dismiss]') || [])) {
+      btn.setAttribute('aria-label', dismissLabel);
+      btn.title = dismissLabel;
     }
-    return group ? { ...view, visible: capsuleVisible } : view;
+    return { ...view, visible: capsuleVisible, dismissed };
   }
   function generationText(g = {}, t = dictionaries.en) {
     const seconds = n => n !== null && n !== undefined && Number.isFinite(n) ? n.toFixed(1) + 's' : '—';
@@ -1175,7 +1218,7 @@ export function createPresentation(turnFactory = createTurnPresentation) {
     return t;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  return { version: 118, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
+  return { version: 119, dictionaries, locale, systemLocale, apply, appearance, panelSurface, resolveFontStack, formatReset, escapeHtml, formatTokens, cacheThresholds, contextThresholds, compactionPrefix, makeCacheRingSvg, cacheTooltip, cacheView, contextBreakdown, contextTooltips, renderContextTooltips, quotaTooltip, applyQuotaTooltips, quotaColor, makeRingSvg, formatGroupTitle, formatBucketLabel, activeGroupColor, quotaView, quotaStaleNote, quotaRetryMarkup, alertView, dismissAlert, isAlertDismissed, renderAlerts, generationText, generationMarkup, renderGeneration, conversationUsageMarkup, renderConversationUsage, ...turnMethods };
 }
 
-export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 118) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;
+export const getPresentationScript = () => `if (globalThis.__agyCapsulePresentation?.version !== 119) globalThis.__agyCapsulePresentation = (${createPresentation.toString()})(${createTurnPresentation.toString()});`;

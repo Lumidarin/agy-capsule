@@ -290,6 +290,7 @@ test('readCloudConversationSnapshot classifies retry errors and lastStepError an
   assert.equal(snapshot.totalOutputTokens, 0);
   assert.equal(snapshot.totalThinkingTokens, 0);
   assert.equal(snapshot.requestError.kind, 'rate_limited');
+  assert.equal(snapshot.requestError.requestIndex, 4, 'a cloud failure is identified by its own response step');
   assert.equal(snapshot.requestError.retryAfterSec, 15);
   assert.equal(snapshot.turnMetrics, null);
 });

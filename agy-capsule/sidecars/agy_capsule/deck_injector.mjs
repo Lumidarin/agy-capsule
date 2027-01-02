@@ -255,11 +255,11 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   if (host.getAttribute('translate') !== 'no') host.setAttribute('translate', 'no');
 
   // Upgrade or initialize DOM structure in-place
-  if (root.getAttribute('data-deck-ver') !== '159') {
+  if (root.getAttribute('data-deck-ver') !== '160') {
     release(root);
     root._pinnedGroup = null;
     root.removeAttribute('data-pinned');
-    root.setAttribute('data-deck-ver', '159');
+    root.setAttribute('data-deck-ver', '160');
     root._speedActivity = null;
     root._motionPrev = null;
     root.style.cssText = [
@@ -550,20 +550,57 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         #deck-metrics-strip[data-child-turn-only] .dk-ctx-pop :is(.dk-cache-bar, .dk-summary-row, .dk-track, .dk-list, [data-generation-block]) { display: none; }
         #deck-metrics-strip [data-el="childModel"] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #deck-metrics-strip [data-el="childModel"][hidden] { display: none; }
+        #deck-metrics-strip [data-el="grpError"] { gap: 0; }
         #deck-metrics-strip [data-el="grpError"] .dk-pill,
         #deck-metrics-strip [data-el="grpError"] .dk-val,
-        #deck-metrics-strip [data-el="grpError"] .dk-svg { color: #e06c75; }
+        #deck-metrics-strip [data-el="grpError"] .dk-svg,
+        #deck-metrics-strip [data-el="grpError"] .dk-alert-dismiss { color: #e06c75; }
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-pill,
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-val,
-        #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-svg { color: light-dark(#d97706, #d4940a); }
+        #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-svg,
+        #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] .dk-alert-dismiss { color: light-dark(#d97706, #d4940a); }
+        #deck-metrics-strip .dk-alert-dismiss {
+          all: unset;
+          display: inline-grid;
+          place-items: center;
+          width: 16px;
+          height: 16px;
+          margin-left: -2px;
+          margin-right: 1px;
+          border-radius: 5px;
+          opacity: 0.6;
+          cursor: pointer;
+          transition: opacity 0.12s ease, background 0.12s ease;
+        }
+        #deck-metrics-strip [data-el="grpError"] .dk-alert-dismiss svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; fill: none; display: block; }
+        #deck-metrics-strip [data-el="grpError"]:hover .dk-alert-dismiss,
+        #deck-metrics-strip [data-el="grpError"] .dk-alert-dismiss:focus-visible { opacity: 0.92; }
+        #deck-metrics-strip [data-el="grpError"] .dk-alert-dismiss:hover { background: var(--secondary, rgba(128, 128, 128, 0.2)); opacity: 1; }
         #deck-metrics-strip [data-el="grpError"] [data-alert-icon] { display: none; }
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="error"] [data-alert-icon="error"],
         #deck-metrics-strip [data-el="grpError"][data-alert-mode="queue"] [data-alert-icon="queue"] { display: inline-block; }
         #deck-metrics-strip .dk-error-pop { width: 240px; }
-        #deck-metrics-strip .dk-error-heading { font-weight: 600; margin-bottom: 8px; color: var(--foreground, #ddd); }
+        #deck-metrics-strip .dk-error-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+        #deck-metrics-strip .dk-error-heading { font-weight: 600; margin-bottom: 0; color: var(--foreground, #ddd); }
+        #deck-metrics-strip .dk-error-dismiss {
+          all: unset;
+          display: inline-grid;
+          place-items: center;
+          width: 22px;
+          height: 22px;
+          flex: none;
+          border-radius: 6px;
+          color: var(--muted-foreground, #8e8e93);
+          cursor: pointer;
+        }
+        #deck-metrics-strip .dk-error-dismiss:hover,
+        #deck-metrics-strip .dk-error-dismiss:focus-visible { background: var(--secondary, rgba(128, 128, 128, 0.14)); color: var(--foreground, #ddd); }
+        #deck-metrics-strip .dk-error-dismiss svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; fill: none; display: block; }
+        #deck-metrics-strip [data-alert-dismiss]:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
         #deck-metrics-strip .dk-error-diagnostic { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border, #444); white-space: pre-wrap; }
         #deck-metrics-strip .dk-error-diagnostic:empty { display: none; }
         #deck-metrics-strip.dk-hide-error-label [data-el="grpError"] .dk-val,
+        #deck-metrics-strip.dk-hide-error-label [data-el="grpError"] .dk-alert-dismiss,
         #deck-metrics-strip.dk-hide-update-label [data-el="grpUpdate"] .dk-val,
         #deck-metrics-strip.dk-hide-ctx [data-el="grpCtx"] { display: none; }
         #deck-metrics-strip [data-el="grpUpdate"] .dk-pill,
@@ -1308,8 +1345,16 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
           <svg class="dk-svg" data-alert-icon="queue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
           <span class="dk-val" data-request-error="label"></span>
         </button>
+        <button type="button" class="dk-alert-dismiss" data-alert-dismiss aria-label="Dismiss alert">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
         <div class="dk-pop dk-error-pop">
-          <div class="dk-error-heading" data-request-error="heading"></div>
+          <div class="dk-error-head">
+            <div class="dk-error-heading" data-request-error="heading"></div>
+            <button type="button" class="dk-error-dismiss" data-alert-dismiss aria-label="Dismiss alert">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
           <div data-request-error="detail"></div>
           <div class="dk-error-diagnostic" data-request-error="diagnostic"></div>
         </div>
@@ -1551,6 +1596,19 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
         } catch { status.textContent = labels.gitCopyFailed; }
         clearTimeout(gitPop._feedback);
         gitPop._feedback = setTimeout(() => { status.textContent = ''; }, 1500);
+      });
+    }
+    for (const btn of root.querySelectorAll('[data-alert-dismiss]')) {
+      btn.addEventListener('click', event => {
+        event.stopPropagation();
+        event.preventDefault();
+        const group = btn.closest('.dk-grp');
+        if (root._pinnedGroup === group) closePinned(true);
+        else {
+          group.dataset.dismissed = 'true';
+          group.querySelector('.dk-pill').setAttribute('aria-expanded', 'false');
+        }
+        root._onAlertDismiss();
       });
     }
     root._updateUi = { copyState: '', copyKind: '', copiedInstallKey: '', copyRequest: 0, latestData: null, latestLabels: null };
@@ -1994,7 +2052,14 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   root.toggleAttribute('data-context-estimated', d.contextEstimated);
   presentation.renderContextTooltips(root, d.contextData, labels);
   const now = Date.now();
-  const alerts = presentation.renderAlerts(root, { ...d.contextData, requestError: d.requestError, turnQueue: d.turnQueue }, d.prefs, labels, now, cancelBtnVisible || !!d.turnQueue?.hasPendingPlanner);
+  const alerts = presentation.renderAlerts(root, { ...d.contextData, conversationId: d.conversationId, turnSpeed: d.turnSpeed, requestError: d.requestError, turnQueue: d.turnQueue }, d.prefs, labels, now, cancelBtnVisible || !!d.turnQueue?.hasPendingPlanner);
+  root._onAlertDismiss = () => {
+    if (!alerts.visible) return;
+    presentation.dismissAlert(d, alerts.mode);
+    // Refit the whole strip (including empty child/IDE rows) and refresh the pet immediately.
+    if (mainOptions?.onAlertDismiss) mainOptions.onAlertDismiss();
+    else pageMount(d, childAnchor, mainOptions);
+  };
   const showQuotaCapsule = d.prefs?.showQuotaCapsule !== false;
   root.querySelector('[data-el="grpQuota"]').hidden = !showQuotaCapsule || (!!childAnchor && !sideFooter) || d.cloudPaygo || d.hideQuota;
   const grpUsage = root.querySelector('[data-el="grpUsage"]');
@@ -2592,7 +2657,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
   };
   root._adjustLayout = () => {
     if (childAnchor) {
-      root.classList.remove('dk-hide-all', 'dk-hide-speed', 'dk-hide-cache-hit', 'dk-side-model-only');
+      root.classList.remove('dk-hide-all', 'dk-hide-speed', 'dk-hide-cache-hit', 'dk-hide-error-label', 'dk-side-model-only');
       root._modelPicker?.setBubble(true);
       const model = root.querySelector('[data-el="childModel"]');
       // Allow a readable ellipsis, but don't show a sliver of the model or
@@ -2614,6 +2679,7 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
       if (!host.hidden && overflows() && showPillSpeed && (!childContext.hidden || !model.hidden || alerts.visible)) {
         root.classList.add('dk-hide-speed');
       }
+      if (!host.hidden && alerts.visible && overflows()) root.classList.add('dk-hide-error-label');
       if (!host.hidden && overflows() && root._modelPicker) {
         // Side panels are commonly ~350px: keep the interactive model control
         // and sacrifice optional telemetry before reverting to native.
@@ -2711,7 +2777,15 @@ function pageMount(d, childAnchor = null, mainOptions = null) {
 
   // The child value must clear immediately rather than animate old execution text out.
   if (!childAnchor) motion('speed', pillSpeed, text => { speedValue.textContent = text.trim(); });
-  motion('error', root.querySelector('[data-el="grpError"]'));
+  const errorGroup = root.querySelector('[data-el="grpError"]');
+  // Don't animate a dismissed alert or carry the previous chat's exit animation into this one.
+  if (alerts.dismissed || errorGroup._conversationId !== d.conversationId) {
+    errorGroup._leaving?.cancel();
+    errorGroup._leaving = null;
+    if (root._motionPrev) delete root._motionPrev.error;
+  }
+  errorGroup._conversationId = d.conversationId;
+  motion('error', errorGroup);
 
   // Update Quota Popover HTML
   const quotaPop = root.querySelector('[data-el="quotaPop"]');
@@ -2804,6 +2878,7 @@ function toView(d) {
   quotaHtml += '</div>';
   return {
     subagent: d.subagent,
+    conversationId: d.conversationId || '',
     hasContext: Number.isFinite(ctx.ctx) && ctx.ctx > 0 && Number.isFinite(ctx.maxCtx) && ctx.maxCtx > 0,
     contextEstimated: ctx.estimated,
     prefs: d.prefs || { language: 'en' },
@@ -2818,7 +2893,7 @@ function toView(d) {
     turnSpeed: d.turnSpeed || null,
     turnQueue: d.turnQueue || null,
     turnMetrics: d.turnMetrics || null,
-    requestError: d.requestError || { kind: 'none' },
+    requestError: d.requestError,
     cloudPaygo: d.cloudPaygo === true,
     hideQuota: d.hideQuota === true,
     cache: { contextTokens: d.contextTokens, cachedIn: d.cachedIn, lastStepEpochMs: d.lastStepEpochMs || 0 },
@@ -3003,6 +3078,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
   const launchPanel = createLaunchPanelRuntime(LAUNCH_PANEL_CSS, findMainFooters);
   const bgWallpaper = createBgWallpaperRuntime(BG_WALLPAPER_CSS);
   const inputPet = createInputPetRuntime(INPUT_PET_CSS, PET_SPRITE_SVG);
+  const onAlertDismiss = () => sync(true);
   const children = new Map();
   const childHosts = new Map();
   const removeMain = (footer, entry) => {
@@ -3129,7 +3205,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
       const box = entry.footer.parentElement?.parentElement;
       if (box && entry.data?.subagent) {
         snapshots.set(box, null);
-        boxData.set(box, entry.data);
+        boxData.set(box, { ...entry.data, conversationId: entry.conversationId || entry.data.conversationId });
       }
     }
     for (const [anchor, entry] of childHosts) {
@@ -3169,8 +3245,8 @@ function installRuntime(owner, hash, vscodeSidebar) {
         const paused = data.useComposerQuota ? Boolean(sample?.paused) : data.quotaPaused === true;
         pageMount(toView({ ...(data.useComposerQuota ? { ...data, quotaGroups: sample?.groups ?? [],
           quotaStaleAt: sample?.stale && sample.at > 0 ? sample.at : null, quotaPaused: paused,
-          hideQuota: !paused && !sample?.groups.length } : data), usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData, updateState: updateCapsuleState.state }),
-          null, { footer: entry.footer, primary: entry.primary, vscodeSidebar });
+          hideQuota: !paused && !sample?.groups.length } : data), conversationId: entry.conversationId || data.conversationId || '', usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData, updateState: updateCapsuleState.state }),
+          null, { footer: entry.footer, primary: entry.primary, vscodeSidebar, onAlertDismiss });
         window.__agyCapsuleCleanup = cleanupAllMain;
       }
     }
@@ -3181,7 +3257,7 @@ function installRuntime(owner, hash, vscodeSidebar) {
         if (entry) removeChild(anchor, entry);
         continue;
       }
-      pageMount(toView({ ...next, usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData }), anchor);
+      pageMount(toView({ ...next, conversationId: id || next.conversationId || '', usageData: usageCapsuleState.data, usageQuotaHistoryEnabled: usageCapsuleState.quotaEnabled, usageQuotaData: usageCapsuleState.quotaData }), anchor, { onAlertDismiss });
       if (!entry) {
         const host = anchor.querySelector(anchor.matches('[data-testid="side-question-tab-composer"]') ? '[data-agy-capsule-subagent]' : ':scope > [data-agy-capsule-subagent]');
         if (!host) continue;

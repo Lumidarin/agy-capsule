@@ -210,7 +210,9 @@ export function createInputPetRuntime(cssText, spriteSvg) {
   const stateOf = (data, conversationId) => {
     const now = Date.now();
     const running = data?.turnSpeed?.hasActiveStep === true;
-    const failed = !running && data?.requestError?.kind && data.requestError.kind !== 'none';
+    const errorKind = data?.requestError?.kind;
+    const failed = !running && errorKind && errorKind !== 'none'
+      && !globalThis.__agyCapsulePresentation?.isAlertDismissed?.({ ...data, conversationId }, 'error');
     const was = lastRunning.get(conversationId);
     lastRunning.set(conversationId, running);
     if (lastRunning.size > 20) lastRunning.delete(lastRunning.keys().next().value);
@@ -368,7 +370,7 @@ export function createInputPetRuntime(cssText, spriteSvg) {
       currentBox = box;
       resize?.observe(box);
     }
-    currentState = stateOf(entry.data, entry.conversationId || '');
+    currentState = stateOf(entry.data, entry.conversationId || entry.data?.conversationId || '');
     const dark = darkAt(box);
     const key = [sig, currentState, dark].join('|');
     if (key !== rendered) {

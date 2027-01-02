@@ -1345,6 +1345,70 @@ await test('Footer cache hit rate is opt-in and fits before existing controls ar
   assert.equal(await main.locator('[data-k="valCacheHit"]').innerText(), '78%', 'detail keeps its original rate');
 });
 
+await test('Footer alert dismissal survives navigation and updates the pet, popover and next turn', async () => {
+  const browser = await chromium.launch(launch);
+  try {
+    const page = await browser.newPage({ viewport: { width: 760, height: 450 } });
+    page.setDefaultTimeout(3500);
+    const a = '11111111-1111-1111-1111-111111111111', b = '22222222-2222-2222-2222-222222222222';
+    await page.setContent(`<style>main{margin-top:300px}.agy-composer-footer{display:flex;gap:8px}
+      .left{display:flex;min-width:0;flex:1;align-items:center}</style>
+      <main data-testid="conversation-view" data-cascade-id="${a}"><section data-testid="agent-input-box">
+      <div class="agy-composer-footer"><div class="left"><button data-testid="model-selector-trigger">Gemini</button></div>
+      <button>Send</button></div></section></main>`);
+    await page.evaluate(buildRuntimeBundle(owner).code);
+    const data = { ...snapshot(), requestError: { kind: 'network_error', diagnostic: 'ECONNRESET' } };
+    data.prefs.modelEffortPicker = true;
+    const pet = buildPetView({ prefs: data.prefs, presentation: createPresentation() });
+    await page.evaluate(({ pet, owner }) => __agyCapsuleDeck.applyInputPet(pet, {}, 'sprite', owner), { pet, owner });
+    const failed = page.locator('[data-agy-input-pet] .st-failed');
+    const group = page.locator('[data-el="grpError"]');
+    const changeChat = id => page.locator('main').evaluate((el, id) => { el.dataset.cascadeId = id; }, id);
+    await apply(page, data);
+    assert.equal(await failed.count(), 1);
+    const alertColor = selector => group.locator(selector).evaluate(el => getComputedStyle(el).color);
+    assert.equal(await alertColor('.dk-alert-dismiss'), await alertColor('.dk-val'));
+    await page.locator('[data-el="grpCtx"] .dk-pill').click();
+    await group.locator('.dk-alert-dismiss').click();
+    assert.equal(await page.locator('.dk-ctx-pop').isVisible(), true, 'keep an unrelated pinned panel open');
+    await page.keyboard.press('Escape');
+    assert.equal(await group.isVisible(), false);
+    assert.equal(await failed.count(), 0);
+    await changeChat(b);
+    await apply(page, data);
+    assert.equal(await group.isVisible(), true);
+    await changeChat(a);
+    await apply(page, data);
+    assert.equal(await group.isVisible(), false);
+    await apply(page, { ...data, prefs: { ...data.prefs, showRequestErrors: false }, requestError: { kind: 'none' } });
+    await apply(page, data);
+    assert.equal(await failed.count(), 1);
+    await page.locator('main').evaluate(el => { el.style.width = '240px'; });
+    await group.locator('.dk-alert-dismiss').waitFor({ state: 'hidden' });
+    await group.locator('.dk-pill').click();
+    await group.locator('.dk-error-dismiss').click();
+    assert.equal(await group.locator('.dk-pop').isVisible(), false);
+    assert.equal(await group.isVisible(), false);
+    assert.equal(await failed.count(), 0);
+    await page.locator('main').evaluate(el => { el.style.width = ''; });
+    const wait = { ...data, requestError: { kind: 'none' }, turnQueue: { waits: [42], turnTerminal: true } };
+    await apply(page, wait);
+    assert.equal(await alertColor('.dk-alert-dismiss'), await alertColor('.dk-val'));
+    await group.locator('.dk-alert-dismiss').click();
+    await apply(page, wait);
+    assert.equal(await group.isVisible(), false);
+    await apply(page, data);
+    assert.equal(await group.getAttribute('data-alert-mode'), 'error');
+    await apply(page, { ...wait, turnSpeed: { userStepIndex: 21 }, requestError: data.requestError });
+    await group.locator('.dk-pill').click();
+    await group.locator('.dk-error-dismiss').click();
+    assert.equal(await group.locator('.dk-pop').isVisible(), false, 'dismiss the pinned error details');
+    assert.equal(await group.getAttribute('data-alert-mode'), 'queue');
+  } finally {
+    await browser.close();
+  }
+});
+
 await test('Pinned popovers fit a narrower clipping container and regain their width when it grows', async t => {
   const browser = await chromium.launch(launch);
   t.after(() => browser.close());
